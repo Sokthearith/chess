@@ -1,15 +1,28 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Board } from '../../board/Board'
+import { Celebration, type CelebrationTone } from '../../components/Celebration'
+import { awardGame, type GamePay } from '../../learn/play'
+import { useSettings } from '../../settings/useSettings'
+
+const TIP_KEY = 'oukplay.tip.premove'
+const tipSeen = () => {
+  try {
+    return localStorage.getItem(TIP_KEY) === '1'
+  } catch {
+    return true
+  }
+}
 import { Clock } from '../../components/Clock'
 import { Corner } from '../../components/Corner'
 import { MoveList } from '../../components/MoveList'
 import { Nav } from '../../components/Nav'
+import { ReportDialog } from '../../components/ReportDialog'
 import { storePgn } from '../../analysis/library'
 import { START_FEN, positionFromFen } from '../../game/rules'
 import type { MoveRecord } from '../../game/types'
 import { moveSound, play } from '../../sound/sounds'
-import { useOnline } from '../../online/connection'
+import { send, useOnline } from '../../online/connection'
 import { REASON_WORDS, timeControl, type ChatLine, type GameView, type PlayerInfo, type Side } from '../../online/protocol'
 import { useOnlineGame, type OnlineGame as Game } from '../../online/useOnlineGame'
 
@@ -152,6 +165,7 @@ function Waiting({ game, view }: { game: Game; view: GameView }) {
   const preview = useMemo(() => positionFromFen(START_FEN), [])
   const ch = view.challenge!
   const mine = user?.id === ch.by.id
+  const forOther = !!ch.to && !mine && user?.name.toLowerCase() !== ch.to.toLowerCase()
   const url = `${location.origin}/game/${view.id}`
   const sideWords = ch.color === 'random' ? 'a random side' : mine ? NAMES[ch.color] : NAMES[other(ch.color)]
   const copy = async () => {
@@ -186,7 +200,31 @@ function Waiting({ game, view }: { game: Game; view: GameView }) {
         </div>
       </div>
       <div className="play__side setup">
-        {mine ? (
+        {mine && ch.to ? (
+          <>
+            <h2 className="setup__title">Challenge sent to {ch.to}</h2>
+            <p>They see it on whatever page they are on. It stays open for three minutes, or until you leave this site.</p>
+            <p className="mono mono--sm mono--mute">
+              {tcWords(view.tc, view.rated)} — you play {sideWords}
+            </p>
+            <p className="mono mono--sm waiting-dot" role="status">
+              Waiting for {ch.to} to answer
+            </p>
+            <button type="button" className="btn btn--quiet" onClick={game.cancelChallenge}>
+              Cancel challenge
+            </button>
+          </>
+        ) : forOther ? (
+          <>
+            <h2 className="setup__title">This challenge is for {ch.to}</h2>
+            <p>
+              {playerLabel(ch.by)} challenged {ch.to} directly, so only they can accept it.
+            </p>
+            <Link to="/online" className="btn">
+              Find a game
+            </Link>
+          </>
+        ) : mine ? (
           <>
             <h2 className="setup__title">Send this link to a friend</h2>
             <p>The first person to open it and press Accept plays you. Keep this page open until they do.</p>
@@ -229,9 +267,15 @@ function Waiting({ game, view }: { game: Game; view: GameView }) {
                 Accept and play
               </button>
             )}
-            <Link to="/online" className="btn btn--quiet">
-              No thanks
-            </Link>
+            {ch.to ? (
+              <button type="button" className="btn btn--quiet" onClick={() => send({ t: 'challenge.decline', id: view.id })}>
+                Decline
+              </button>
+            ) : (
+              <Link to="/online" className="btn btn--quiet">
+                No thanks
+              </Link>
+            )}
           </>
         )}
         {game.error ? (
@@ -269,7 +313,7 @@ function statusLine(game: Game, view: GameView): string {
 
 function Playing({ game, view }: { game: Game; view: GameView }) {
   const navigate = useNavigate()
-  const { status: conn } = useOnline()
+  const { status: conn, user } = useOnline()
   const { armed, confirm } = useArmed()
   const you = view.you
   const live = view.status === 'live'
@@ -277,15 +321,39 @@ function Playing({ game, view }: { game: Game; view: GameView }) {
   const result = view.result
   const resultBtn = useRef<HTMLButtonElement>(null)
   const [dialogOpen, setDialogOpen] = useState(true)
+  const [celebration, setCelebration] = useState<{ word: string; tone: CelebrationTone; delay: number } | null>(null)
+  const [pay, setPay] = useState<GamePay | null>(null)
+  const { premoves } = useSettings()
+  const [showTip, setShowTip] = useState(() => !tipSeen())
+  const dismissTip = () => {
+    setShowTip(false)
+    try {
+      localStorage.setItem(TIP_KEY, '1')
+    } catch {
+      /* private mode: it shows again next time */
+    }
+  }
+  const [reporting, setReporting] = useState(false)
+  // Players with accounts can report their opponent once the game is over.
+  const opponent = you ? (you === 'w' ? view.black : view.white) : null
+  const canReport = ended && result?.reason !== 'aborted' && !!user && !user.guest && !!opponent && !opponent.guest
 
   // Sound follows the game.
   const prev = useRef({ plies: game.plies, status: view.status, first: true })
   useEffect(() => {
     const p = prev.current
     if (!p.first && game.plies > p.plies) play(moveSound(game.history[game.plies - 1].san))
-    if (!p.first && view.status === 'ended' && p.status !== 'ended') {
-      play('end', result?.reason === 'checkmate' ? 420 : 120)
+    // A game that ends while you watch gets its result sound, its slam and, for players, its XP.
+    if (!p.first && view.status === 'ended' && p.status !== 'ended' && result) {
+      const mate = result.reason === 'checkmate'
+      const outcome = result.reason === 'aborted' ? null : !result.winner ? 'draw' : !you || result.winner === you ? 'win' : 'loss'
+      play(!you || !outcome ? 'end' : outcome, mate ? 420 : 120)
       setDialogOpen(true)
+      if (outcome && outcome !== 'loss') {
+        const word = mate ? 'Checkmate' : outcome === 'draw' ? 'Draw' : you ? 'You win' : `${NAMES[result.winner!]} wins`
+        setCelebration({ word, tone: outcome === 'draw' ? 'draw' : 'win', delay: mate ? 700 : 150 })
+      }
+      if (you && outcome) setPay(awardGame({ mode: 'online', result: outcome, plies: game.plies, mate, resigned: result.reason === 'resignation' && result.winner !== you, assisted: false }))
     }
     if (p.first && live && game.plies === 0) play('start')
     prev.current = { plies: game.plies, status: view.status, first: false }
@@ -345,7 +413,7 @@ function Playing({ game, view }: { game: Game; view: GameView }) {
               <span className="mono--mute">
                 {' '}
                 {p.rating}
-                {p.provisional ? '?' : ''}
+                {p.provisional ? <abbr title="New rating — it settles after a few more games">?</abbr> : ''}
               </span>
             ) : null}
             {diff !== undefined ? <span className={diff >= 0 ? 'rating-up' : 'rating-down'}> {diff >= 0 ? `+${diff}` : diff}</span> : null}
@@ -421,14 +489,22 @@ function Playing({ game, view }: { game: Game; view: GameView }) {
             mated={result?.reason === 'checkmate' && game.isLive ? game.position.checkSquare : null}
             label={you ? `Board, you play ${NAMES[you]}` : 'Board'}
           />
+          {celebration ? <Celebration word={celebration.word} tone={celebration.tone} delay={celebration.delay} onDone={() => setCelebration(null)} /> : null}
           {ended && dialogOpen ? (
-            <div className="result" role="dialog" aria-labelledby="result-head" aria-describedby="result-why">
+            <div
+              className={`result${celebration ? ' result--late' : ''}`}
+              style={celebration ? ({ '--card-delay': `${celebration.delay + 1500}ms` } as CSSProperties) : undefined}
+              role="dialog"
+              aria-labelledby="result-head"
+              aria-describedby="result-why"
+            >
               <div className="result__card on-ink">
                 <h2 id="result-head">{headline}</h2>
                 <p id="result-why" className="mono mono--mute">
                   {result?.reason === 'aborted' ? 'Nobody moved in time, or a player aborted' : `By ${REASON_WORDS[result!.reason]} — move ${Math.max(1, Math.ceil(game.plies / 2))}`}
                   {myDiff !== undefined ? ` — rating ${myDiff >= 0 ? `+${myDiff}` : myDiff}` : ''}
                 </p>
+                {pay ? <p className="mono mono--sm result__xp">{pay.note}</p> : null}
                 <div className="result__actions">
                   {rematchControl()}
                   {you ? (
@@ -456,6 +532,14 @@ function Playing({ game, view }: { game: Game; view: GameView }) {
         <p className="status mono mono--sm mono--mute" role="status" aria-live="polite">
           {game.error ? <span className="connect__help--error">{game.error}</span> : status}
         </p>
+        {you && live && premoves && showTip ? (
+          <p className="mono mono--sm mono--mute play__tip">
+            Tip — on their turn you can already pick your next move. It plays the instant they move (a premove).{' '}
+            <button type="button" className="link-button" onClick={dismissTip}>
+              Got it
+            </button>
+          </p>
+        ) : null}
         <MoveList history={game.history} viewPly={game.viewPly} onView={game.viewAt} />
         {player(bottom, 'bottom')}
         <div className="play__controls">
@@ -517,8 +601,14 @@ function Playing({ game, view }: { game: Game; view: GameView }) {
               Watch the rematch
             </Link>
           ) : null}
+          {canReport ? (
+            <button type="button" className="btn btn--quiet btn--sm" onClick={() => setReporting(true)}>
+              Report
+            </button>
+          ) : null}
         </div>
         <Chat lines={game.chat} canChat={!!you} onSay={game.say} />
+        {canReport && opponent ? <ReportDialog name={opponent.name} gameId={view.id} open={reporting} onClose={() => setReporting(false)} /> : null}
       </aside>
     </div>
   )
@@ -554,10 +644,13 @@ export function OnlineGame() {
   } else if (view.status === 'waiting') {
     body = <Waiting game={game} view={view} />
   } else if (!view.white || !view.black) {
+    const declined = view.challenge?.declined
     body = (
       <section className="online-empty">
-        <h2>Challenge closed</h2>
-        <p className="lead">This challenge was cancelled, or nobody accepted it in time.</p>
+        <h2>{declined ? `${view.challenge?.to} declined` : 'Challenge closed'}</h2>
+        <p className="lead">
+          {declined ? 'They said no thanks this time. Try another player, or a quick pairing.' : 'This challenge was cancelled, or nobody accepted it in time.'}
+        </p>
         <Link className="btn" to="/online">
           Back to the lobby
         </Link>

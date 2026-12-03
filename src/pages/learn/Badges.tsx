@@ -4,7 +4,7 @@ import { Nav } from '../../components/Nav'
 import { badgeFraction, useBadges, type BadgeView } from '../../learn/badges'
 import { LearnTabs } from './LearnTabs'
 
-const GROUPS: BadgeView['badge']['group'][] = ['Roadmap', 'Puzzles', 'Arcade', 'Study', 'Habit', 'Rank']
+const GROUPS: BadgeView['badge']['group'][] = ['Roadmap', 'Puzzles', 'Arcade', 'Play', 'Study', 'Habit', 'Rank']
 
 export function BadgeCard({ v }: { v: BadgeView }) {
   const { badge, value, earned, at } = v

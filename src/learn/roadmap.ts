@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ENDGAMES } from './endgames'
 import { LESSONS } from './lessons'
+import { planSize } from './lessonPlan'
 import { ENDGAME_THEMES, MOTIFS } from './motifs'
 import { OPENINGS } from './openings'
 import { useProgress, type Progress } from './progress'
@@ -51,6 +52,7 @@ export const STAGES: Stage[] = [
       lesson('blunder-check'),
       puzzles('hangingPiece', 5),
       puzzles('fork', 5),
+      lesson('pins-skewers'),
       puzzles('pin', 5),
       puzzles('skewer', 3),
       puzzles('backRankMate', 3),
@@ -70,6 +72,7 @@ export const STAGES: Stage[] = [
     goal: 'See combinations before they happen, win king and pawn endings, and know an answer to 1.e4 and 1.d4.',
     steps: [
       lesson('mating-patterns'),
+      lesson('discovered-attacks'),
       puzzles('discoveredAttack', 5),
       puzzles('doubleCheck', 3),
       puzzles('deflection', 5),
@@ -149,7 +152,7 @@ export function viewStep(s: RoadStep, p: Progress, solved: Map<string, number> |
   switch (s.kind) {
     case 'lesson': {
       const l = LESSONS.find((x) => x.id === s.id)!
-      return { key: `l:${s.id}`, kind: 'Lesson', title: l.title, body: l.blurb, to: `/learn/lessons/${s.id}`, done: p.lessons.includes(s.id), state: `${l.steps.length} steps` }
+      return { key: `l:${s.id}`, kind: 'Lesson', title: l.title, body: l.blurb, to: `/learn/lessons/${s.id}`, done: p.lessons.includes(s.id), state: `${planSize(l)} steps` }
     }
     case 'opening': {
       const o = OPENINGS.find((x) => x.id === s.id)!

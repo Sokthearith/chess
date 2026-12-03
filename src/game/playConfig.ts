@@ -28,7 +28,17 @@ export interface PlayConfig {
 }
 
 const CONFIG_KEY = 'oukplay.play.v1'
-export const DEFAULT_CONFIG: PlayConfig = { opponent: 'computer', level: 3, side: 'w', time: 'none', showEval: false }
+/** A first-time visitor starts at level 1, the level made for first games. */
+export const DEFAULT_CONFIG: PlayConfig = { opponent: 'computer', level: 1, side: 'w', time: 'none', showEval: false }
+
+/** True once this browser has started a game (and so has settings worth replaying). */
+export function hasSavedConfig(): boolean {
+  try {
+    return localStorage.getItem(CONFIG_KEY) !== null
+  } catch {
+    return false
+  }
+}
 
 export function readConfig(): PlayConfig {
   try {
@@ -38,7 +48,6 @@ export function readConfig(): PlayConfig {
     return DEFAULT_CONFIG
   }
 }
-
 
 export function saveConfig(c: PlayConfig) {
   try {

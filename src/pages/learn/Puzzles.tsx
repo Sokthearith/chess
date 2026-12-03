@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
+import { Celebration } from '../../components/Celebration'
+import { ShortcutSheet } from '../../components/ShortcutSheet'
+import { updateSettings, useSettings } from '../../settings/useSettings'
 import { GradeIcon } from '../../board/GradeIcon'
 import { ENDGAME_THEMES, MOTIFS } from '../../learn/motifs'
 import { ratePuzzle, useProgress } from '../../learn/progress'
 import { award, puzzleXp } from '../../learn/game'
 import { loadPuzzles, nextPuzzle, openingName, type Puzzle } from '../../learn/puzzles'
 import { useLineTrainer } from '../../learn/useLineTrainer'
-import { STAGES, useSolvedByTheme } from '../../learn/roadmap'
+import { STAGES, useRoadmap, useSolvedByTheme } from '../../learn/roadmap'
 import { START_FEN, resultOf } from '../../game/rules'
 import type { Color } from '../../game/types'
 import { play } from '../../sound/sounds'
@@ -14,6 +17,17 @@ import { Prompt, TrainerShell } from './TrainerShell'
 
 const THEME_TITLE = new Map<string, string>([...MOTIFS.map((m) => [m.theme, m.title] as const), ...ENDGAME_THEMES.map((t) => [t.theme, t.title] as const)])
 const NAMES: Record<Color, string> = { w: 'White', b: 'Black' }
+/** Rated streaks worth a cheer. */
+const STREAK_MOMENTS = [3, 5, 10, 20, 30, 50]
+
+const PUZZLE_KEYS: [string, string][] = [
+  ['N', 'Next puzzle (skips the one on the board)'],
+  ['H', 'Hint: picks up the piece to move'],
+  ['R', 'Retry this puzzle'],
+  ['S', 'Show the solution (press twice; it counts as a miss)'],
+  ['Arrows, Enter', 'On the board: move the cursor, pick up and put down'],
+  ['?', 'Show these keys'],
+]
 
 export function Puzzles() {
   const [params, setParams] = useSearchParams()
@@ -24,6 +38,11 @@ export function Puzzles() {
   const [progress, update] = useProgress()
   const [delta, setDelta] = useState<number | null>(null)
   const scored = useRef<string | null>(null)
+  const { autoNext } = useSettings()
+  const road = useRoadmap()
+  /** The Solution button asks once: it costs the puzzle. */
+  const [armed, setArmed] = useState(false)
+  const [cheer, setCheer] = useState<number | null>(null)
 
   useEffect(() => {
     void loadPuzzles().then(setAll)
@@ -79,6 +98,58 @@ export function Puzzles() {
     if (t.status === 'solved' && t.mistakes && puzzle) award({ xp: 2, add: { puzzles: 1 }, label: 'Puzzle, solved with help' })
   }, [t.status]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A rated streak reaching 3, 5, 10… gets its moment over the board.
+  const prevStreak = useRef(progress.streak)
+  useEffect(() => {
+    const before = prevStreak.current
+    prevStreak.current = progress.streak
+    if (progress.streak > before && STREAK_MOMENTS.includes(progress.streak)) {
+      setCheer(progress.streak)
+      play(progress.streak >= 10 ? 'brilliant' : 'great', 380)
+    }
+  }, [progress.streak])
+
+  // Auto-next: after a clean solve, the next puzzle comes by itself.
+  useEffect(() => {
+    if (!autoNext || t.status !== 'solved' || t.mistakes) return
+    const id = window.setTimeout(() => pick(puzzle?.id ?? null), cheer ? 2400 : 1300)
+    return () => window.clearTimeout(id)
+  }, [autoNext, t.status, t.mistakes, puzzle?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The armed Solution button disarms after a few seconds, or with a new puzzle.
+  useEffect(() => {
+    if (!armed) return
+    const id = window.setTimeout(() => setArmed(false), 4000)
+    return () => window.clearTimeout(id)
+  }, [armed])
+  useEffect(() => setArmed(false), [puzzle?.id])
+  const solution = () => {
+    // Once a slip has cost the rating, the answer is free.
+    if (t.mistakes || armed) {
+      setArmed(false)
+      t.reveal()
+    } else setArmed(true)
+  }
+  const nextPuzzleNow = () => pick(puzzle?.id ?? null)
+
+  // Keys: N next, H hint, R retry, S solution.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      const el = e.target as HTMLElement | null
+      if (el?.closest('input, textarea, select, dialog')) return
+      const k = e.key.toLowerCase()
+      if (k === 'n') nextPuzzleNow()
+      else if (k === 'h' && t.status === 'playing' && t.turn === user) t.hint()
+      else if (k === 'r' && (t.status !== 'playing' || t.mistakes)) t.restart()
+      else if (k === 's' && t.status === 'playing') solution()
+      else return
+      e.preventDefault()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  })
+
   // A refused move flashes a mistake badge on its square for a moment.
   const [flash, setFlash] = useState<{ square: string; n: number } | null>(null)
   useEffect(() => {
@@ -113,7 +184,12 @@ export function Puzzles() {
     if (!puzzle) return { head: all ? 'No puzzle matches this filter.' : 'Loading puzzles…' }
     if (t.status === 'solved') return { head: t.mistakes ? 'Solved, with help' : 'Solved', sub: puzzle.themes.map((x) => THEME_TITLE.get(x)).filter(Boolean).slice(0, 3).join(' — ') || undefined, tone: 'done' as const }
     if (t.status === 'revealed') return { head: 'Here is the solution', sub: 'Watch the line, then try the next one.', tone: 'bad' as const }
-    if (flash) return { head: 'Not that one', sub: 'Try again. Checks, captures, threats.', tone: 'bad' as const }
+    if (flash)
+      return {
+        head: 'Not that one',
+        sub: t.mistakes === 1 ? 'Missed — that counts for your rating. Keep going for practice: checks, captures, threats.' : 'Try again. Checks, captures, threats.',
+        tone: 'bad' as const,
+      }
     if (t.turn !== user) return { head: t.index === 0 ? `${NAMES[t.turn]} moves…` : 'Good. Keep going…', tone: t.index ? ('good' as const) : null }
     const mateGoal = puzzle.themes.find((x) => /^mateIn\d$/.test(x))
     return { head: `Find the best move for ${NAMES[user]}`, sub: mateGoal ? `Mate in ${mateGoal.slice(-1)}.` : undefined }
@@ -136,6 +212,7 @@ export function Puzzles() {
       annotation={annotation}
       mated={resultOf(t.fen)?.status === 'checkmate' ? t.position.checkSquare : null}
       boardLabel={`Puzzle, ${NAMES[user]} to play`}
+      overlay={cheer ? <Celebration key={cheer} word={`${cheer} in a row`} tone="small" delay={250} hold={1400} onDone={() => setCheer(null)} /> : null}
       side={
         <>
           <div className="trainer__score">
@@ -163,6 +240,11 @@ export function Puzzles() {
                   {(solvedByTheme.get(motif.theme) ?? 0) >= roadGoal.goal ? ' · step done' : ''}
                 </p>
               ) : null}
+              {roadGoal?.kind === 'puzzles' && solvedByTheme && (solvedByTheme.get(motif.theme) ?? 0) >= roadGoal.goal && road.next ? (
+                <Link className="btn btn--sm" to={road.next.step.to}>
+                  Next step — {road.next.step.title}
+                </Link>
+              ) : null}
             </div>
           ) : null}
           <label className="trainer__filter">
@@ -187,12 +269,12 @@ export function Puzzles() {
                 <button type="button" className="btn btn--quiet btn--sm" onClick={t.hint} disabled={t.turn !== user}>
                   Hint
                 </button>
-                <button type="button" className="btn btn--quiet btn--sm" onClick={t.reveal}>
-                  Solution
+                <button type="button" className="btn btn--quiet btn--sm" onClick={solution} aria-pressed={armed || undefined}>
+                  {armed ? 'Show it? Counts as a miss' : 'Solution'}
                 </button>
               </>
             ) : (
-              <button type="button" className="btn btn--sm" onClick={() => pick(puzzle?.id ?? null)} autoFocus>
+              <button type="button" className="btn btn--sm" onClick={nextPuzzleNow} autoFocus>
                 Next puzzle
               </button>
             )}
@@ -202,11 +284,16 @@ export function Puzzles() {
               </button>
             ) : null}
             {t.status === 'playing' ? (
-              <button type="button" className="btn btn--quiet btn--sm" onClick={() => pick(puzzle?.id ?? null)}>
+              <button type="button" className="btn btn--quiet btn--sm" onClick={nextPuzzleNow}>
                 Skip
               </button>
             ) : null}
+            <ShortcutSheet keys={PUZZLE_KEYS} />
           </div>
+          <label className="check">
+            <input type="checkbox" checked={autoNext} onChange={(e) => updateSettings({ autoNext: e.target.checked })} />
+            <span>Next puzzle by itself after a clean solve</span>
+          </label>
           {t.status !== 'playing' && puzzle ? (
             <p className="mono mono--sm mono--mute">
               <GradeIcon kind={t.status === 'solved' && !t.mistakes ? 'great' : t.status === 'solved' ? 'best' : 'miss'} /> Puzzle {puzzle.rating} —{' '}

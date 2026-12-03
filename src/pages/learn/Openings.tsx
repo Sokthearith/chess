@@ -76,6 +76,8 @@ export function OpeningLessonPage() {
 function Lesson({ lesson }: { lesson: OpeningLesson }) {
   const navigate = useNavigate()
   const [mode, setMode] = useState<'learn' | 'practice'>('learn')
+  // The opening after this one in the course, for the "next" button once a line is done.
+  const nextOpening = OPENINGS[OPENINGS.findIndex((o) => o.id === lesson.id) + 1] ?? null
   const [attempt, setAttempt] = useState(0)
   const [progress, update] = useProgress()
   const moves = useMemo(() => lansOf(lesson), [lesson])
@@ -172,6 +174,24 @@ function Lesson({ lesson }: { lesson: OpeningLesson }) {
                   <li key={i}>{i}</li>
                 ))}
               </ul>
+            </div>
+          ) : null}
+          {t.status === 'solved' ? (
+            <div className="play__controls">
+              {mode === 'learn' ? (
+                <button type="button" className="btn btn--sm" autoFocus onClick={() => { setMode('practice'); setAttempt((a) => a + 1) }}>
+                  Practise from memory
+                </button>
+              ) : t.mistakes ? (
+                <button type="button" className="btn btn--sm" autoFocus onClick={() => setAttempt((a) => a + 1)}>
+                  Once more, no slips
+                </button>
+              ) : null}
+              {nextOpening ? (
+                <Link className={`btn btn--sm${mode === 'practice' && !t.mistakes ? '' : ' btn--quiet'}`} to={`/learn/openings/${nextOpening.id}`}>
+                  Next opening — {nextOpening.name}
+                </Link>
+              ) : null}
             </div>
           ) : null}
           <div className="play__controls">

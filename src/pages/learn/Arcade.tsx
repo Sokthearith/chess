@@ -269,6 +269,12 @@ function Run({ mode, onEnd, onQuit }: { mode: Mode; onEnd: (r: { mode: Mode; pla
 
   // Game over: personal best, XP, and back to the menu with the result.
   const ended = useRef(false)
+  const [leaving, setLeaving] = useState(false)
+  useEffect(() => {
+    if (!leaving) return
+    const id = window.setTimeout(() => setLeaving(false), 4000)
+    return () => window.clearTimeout(id)
+  }, [leaving])
   useEffect(() => {
     if (!over || ended.current) return
     ended.current = true
@@ -366,8 +372,18 @@ function Run({ mode, onEnd, onQuit }: { mode: Mode; onEnd: (r: { mode: Mode; pla
                 End run
               </button>
             ) : null}
-            <button type="button" className="btn btn--quiet btn--sm" onClick={onQuit}>
-              Back to modes
+            <button
+              type="button"
+              className="btn btn--quiet btn--sm"
+              aria-pressed={leaving || undefined}
+              onClick={() => {
+                // Mid-run with points on the board: ask once, then score the run instead of throwing it away.
+                if (over || score === 0) onQuit()
+                else if (leaving) setOver(true)
+                else setLeaving(true)
+              }}
+            >
+              {leaving && !over ? 'Leave? The run is scored' : 'Back to modes'}
             </button>
           </div>
         </>

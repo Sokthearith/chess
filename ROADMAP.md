@@ -1,6 +1,6 @@
 # Oukplay roadmap: what to add next, and how to store it
 
-**Status (2026-11-20):** Phases 0–2 are done: migrations, per-move clocks, rating history, saved chat, nightly backups, premoves, lag compensation, ping, `%clk` in PGNs, recovery codes, password changes and the account page. Phases 3–5 are next, each to be agreed before it is built.
+**Status (2026-12-03):** Phases 0–2 are done: migrations, per-move clocks, rating history, saved chat, nightly backups, premoves, lag compensation, ping, `%clk` in PGNs, recovery codes, password changes and the account page. On 2026-12-03 the user picked eight more features, built in the order below (safety first): Phases 3–7. Phases 3 and 4 are done (DESIGN.md §20–21); Phase 5 is next, and each phase is agreed before it is built.
 
 ## Context
 Online play works: pairing, friend links, lobby, watching, chat, accounts, Glicko ratings. It runs as one Node server with one SQLite file (`server/db.ts`). Before real players arrive, these are missing:
@@ -122,7 +122,7 @@ The plan has 6 phases, in order. Phase 0 and Phase 1 are the first job; later ph
 
 ---
 
-## Phase 3: Block, report, moderate
+## Phase 3: Block, report, moderate ✅ done (2026-12-03)
 
 **Tables (one migration):**
 - `blocks(blocker_id, blocked_id, at, PRIMARY KEY(blocker_id, blocked_id))`
@@ -160,7 +160,33 @@ The plan has 6 phases, in order. Phase 0 and Phase 1 are the first job; later ph
 
 ---
 
-## Phase 4: Anti-cheat (realistic for one small server)
+## Phase 4: Rating graph, leaderboard, follows, direct challenge ✅ done (2026-12-03)
+
+- **Rating graph** on profiles from `rating_history` (last 200 points per speed), drawn like `EvalGraph`.
+- **Leaderboard** `/leaderboard`: virtual generated columns `<speed>_rating` from `json_extract(ratings, …)` with an index each; top 50 per speed with rd < 110, not banned, not marked.
+- **Follows**: `follows(follower_id, followee_id, at)`; Follow button on profiles; a "Following" panel in the lobby (online / playing, Watch, Challenge).
+- **Direct challenge**: `challenge` gets an optional `to`; the target gets `challenge.incoming` (an Accept/Decline toast anywhere on the site); `challenge.decline` tells the sender. Accounts only, one open direct challenge per sender, never between blocked players.
+
+## Phase 5: Board editor, play from FEN, opening explorer, installable app
+
+- **Board editor** `/editor`: piece palette, side to move, castling, en passant, FEN in and out; then play it vs the computer or a friend (`/play?fen=`) or analyse it (`/analysis/fen`).
+- **Play from FEN**: fix `useGame`'s reset dropping the start FEN; PGN export with `SetUp`/`FEN` headers.
+- **Opening explorer**: a Book panel in analysis listing the legal moves that stay in book (from `openings.json`), with ECO and name. No popularity numbers: there is no games database.
+- **PWA**: manifest, icons, a hand-written service worker (precache list written at build), "New version — Reload" toast; the computer game, puzzles and lessons work offline. `/api` and `/ws` are never cached.
+
+## Phase 6: Arena tournaments
+
+Simplified lichess arena, accounts only, created by mods/admins. Win 2, draw 1, loss 0; after two wins in a row, wins score 4 until the streak breaks. `tournaments`, `tournament_players`, `games.tournament_id`. `server/arena.ts` pairs free players by score on the matchmaking tick; state lives in the database so an arena survives a restart. Pages `/tournaments` and `/tournament/:id` with live standings.
+
+## Phase 7: Ouk Chatrang
+
+Through Fairy-Stockfish's `cambodian` variant: `ffish-es6` for rules (client and server), `fairy-stockfish-nnue.wasm` for the computer. Starts with a spike (rules cases, engine bestmove, whether the engine's SharedArrayBuffer needs COOP/COEP headers and what they break). Then a `Rules` seam in `src/game/variants/`, an original Ouk piece set, a "Game: Chess / Ouk Chatrang" choice in Play, `games.variant` and an `ouk` rating online, a `/learn/ouk` rules page checked against ffish, and `scripts/check-ouk.ts`.
+
+---
+
+## Later (not scheduled)
+
+### Anti-cheat (realistic for one small server)
 
 No automatic bans. The tools help a person decide.
 
@@ -177,19 +203,3 @@ These add a note to the mod page; they never act on their own.
 - It shows them next to the player's normal numbers.
 
 **Not doing:** tab-focus tracking or browser fingerprinting. They catch innocent players and miss real cheats.
-
----
-
-## Phase 5: More to play (pick later)
-
-| Feature | Storage |
-|---|---|
-| Rating graph on profile | `rating_history` (from Phase 0) |
-| Leaderboard per speed | generated columns `blitz_rating` etc. on `users` from `json_extract(ratings, …)`, plus an index |
-| Follow players + challenge a user directly | `follows(follower_id, followee_id, at)`; `challenge` gets an optional `to` field and the target sees it in the lobby |
-| Your online game history on `/games` next to Chess.com | existing `gamesOf` |
-| Installable app (PWA) | manifest + service worker caching `assets/` |
-| Arena tournaments | `tournaments`, `tournament_players`; pairing in `Hub` |
-| **Ouk Chatrang (Cambodian chess) as a variant** | needs its own move rules (chess.js can't do it), a `variant` column on `games`, and new piece art; this is the biggest item and fits the new name |
-
----

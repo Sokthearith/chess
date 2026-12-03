@@ -236,7 +236,7 @@ grade markers on the graph, the best-move arrow and engine-line chips. Nowhere e
   numeral. Progress bars are flat 8px ruled meters in ink. No red anywhere on the roadmap.
 - The hub leads with an ink roadmap panel (next step, meter, Continue) above the trainer doors;
   the first door spans both columns.
-- Step lessons (`/learn/lessons/:id`) use the trainer frame with a row of numbered step pips.
+- Step lessons (`/learn/lessons/:id`) use the trainer frame with numbered step pips grouped by phase (see §18).
 
 ### Crosshair / ornament
 - Pure CSS or inline SVG, `aria-hidden`.
@@ -383,9 +383,9 @@ The site now ships thirteen themes (seven added 2026-11-10 morning, six more the
 
 ## 13. Learn, gamified (added 2026-11-10)
 
-Designed from the research on gamified learning: meta-analyses find levels carry most of the effect and points or badges alone little; streaks are the feature learners rate most useful; XP farming is the documented failure mode; leaderboards are contested (and there is no server). So:
+Designed from the research on gamified learning: meta-analyses find levels carry most of the effect and points or badges alone little; streaks are the feature learners rate most useful; XP farming is the documented failure mode; leaderboards are contested (and there was no server when this was written; there is one now, for online play, but learning progress still stays in the browser). So:
 
-- **XP pays for new learning** (`src/learn/game.ts`, `award()` is the only way in): a first clean puzzle solve 5–20 XP by difficulty against your rating, a repeat 2, solved after a slip 2; lesson step 3 (1 with a slip), lesson 25 (5 on review); opening 15, mastered 30 (repeats 4–5); endgame 30 (repeat 6); Arcade 2 per solve + 10 for a personal best; roadmap stages 100–300 once. Existing progress converts to XP on first visit.
+- **XP pays for new learning** (`src/learn/game.ts`, `award()` is the only way in): a first clean puzzle solve 5–20 XP by difficulty against your rating, a repeat 2, solved after a slip 2; lesson step 3 (1 with a slip), lesson 25 (see §18 for stars and review cards); opening 15, mastered 30 (repeats 4–5); endgame 30 (repeat 6); Arcade 2 per solve + 10 for a personal best; roadmap stages 100–300 once. Existing progress converts to XP on first visit.
 - **Levels and ranks**: level n needs 25·n·(n−1) XP in all (50, 150, 300, 500…); ranks every few levels from Pawn to King (5 Knight, 10 Bishop, 15 Rook, 20 Queen, 30 King), shown as a piece medal.
 - **Daily goal and streak**: goal 10/25/50/100 XP; the streak counts days the goal was met; a streak freeze is earned every 7 days (hold two) and spent automatically on a missed day.
 - **Daily quests**: three a day, seeded by the date (one puzzle quest, one skill quest, one from the rest of the site), +15–20 XP each, +25 for all three.
@@ -445,3 +445,157 @@ There is no email on Oukplay, so a **recovery code** is the only way back into a
 - **Sign-in page:** a "Forgot your password?" text link under the form switches it to *Reset your password*, with username, recovery code and new password. Codes are accepted in any case and with or without dashes or spaces. A wrong code gets one plain message: "That username and recovery code do not match." The page also says honestly what happens if the code is lost too.
 - **`/account`** ("Your account") is one column of sections divided by rules: Recovery code, Change password, Sign out. Each action asks for the current password. Changing the password signs out every other device, and the page says so before you do it.
 - **Profile:** your own profile shows an **Account** button (in place of the old Sign out). If you have no recovery code, an ink-framed `online__banner` says so and links to `/account`. No red: it's a warning to act on, not an error.
+
+## 18. Lessons: learn → try → solo (added 2026-12-03)
+
+The user asked for lessons that are easier to learn from, backed by research. So every lesson follows what the research supports: you play the move yourself instead of reading it (retrieval practice), you get many short positions per idea (chunking, the Steps Method), help fades from a demo to doing it alone (worked examples, then fading), a wrong move shows the punishing reply on the board (task-focused feedback), missed positions come back over days (spaced repetition), and each lesson ends on a mixed check (interleaving). Stars reward accuracy, never clicking through.
+
+**Phases** (`src/learn/lessonPlan.ts` builds them from `lessons.ts` and the puzzle set):
+- **Learn**: one demo step. The move is drawn as a green arrow (any second arrow, such as a pin line, in the blue alt tone) and the text is open.
+- **Try**: the same idea in a new position. The text is open and the hint ladder is available.
+- **Solo**: two to four fresh positions. No text and no arrows. The explanation opens after you solve the step, or on "Explain" after a slip or a hint. Drill steps borrow the motif's idea and "look for" line from `motifs.ts`.
+- **Drill**: up to five lichess puzzles tagged with the lesson's theme, easiest first, picked the same way every time.
+- **Check**: three mixed positions: Solo steps from the two lessons before this one, plus one new puzzle (or Solo step) from this one.
+
+**Step pips** are grouped under mono phase labels (`LEARN`, `TRY`, `SOLO`, `DRILL`, `CHECK`), still 44px squares. A solved pip is filled `--color-paper-2`, and its stars sit under the number in mono (`★★★`, `★★`, `★`). The current pip is inverted. Stars use the display glyph `★`, not an icon, and never red.
+
+**Hint ladder**: one quiet button, "Hint 1/3", "Hint 2/3", "Hint 3/3", then disabled. Rung 1 shows the nudge line in the note, rung 2 selects the piece to move, rung 3 draws the arrow. **Show me** stays beside it. A step solved without hints or slips earns ★★★, one hint or one slip ★★, more ★, and Show me earns nothing: the step stays open with **Now you try**.
+
+**Wrong move** (the detour): the move stays on the board, the opponent's reply plays 600 ms later, and the prompt turns red ("Not that one") with the one-line reason. The authored `why` text comes first; otherwise Stockfish finds the reply. The board locks and the only control is **Take back** (autofocused). With no engine, the move snaps back as in every other trainer.
+
+**Review**: Solo, Drill and Check steps solved with a hint, a slip, or Show me become review cards (`src/learn/review.ts`, localStorage `oukplay.review.v1`), in Leitner boxes at 1, 3, 7, 16 and 35 days. Getting a card right moves it up a box. A mistake sends it back to box one, and passing the last box retires it. `/learn/review` plays the due cards in the lesson frame, mixed across lessons. The Lessons index and the Learn hub lead with an ink "Review — N due" row while cards are due (no red: due is not an error).
+
+**Lessons index**: each row's key column reads `12/27 ★` (stars earned out of three per step). The state tag reads `start`, `in progress` or `done`.
+
+**XP** (replaces the lesson line in §13): a step pays 3 for ★★★ and 1 for ★★ or ★, once per step ever (improving from ★ to ★★★ pays the difference). A lesson pays 25 the first time every step has a star. A review card pays 2. The old "5 for replaying a lesson" is gone, because the review queue now does that job.
+
+## 19. Easier and more fun (added 2026-12-03)
+
+The user asked for the site to be "more easy and fun to use". An audit found two kinds of problem.
+- **Not easy:** extra steps before you can play, dead ends after a finish, and hidden keys.
+- **Not fun enough:** move-level feedback was rich, but the big moments were flat. A win, a draw and a loss looked and sounded the same, and games earned nothing.
+
+The user chose bold but on-brand, so celebrations are typographic, with no confetti and no new colours. Play and XP from games come first; Review, Learn, Online and the home page follow at the end of this section.
+
+**Fewer steps**
+- Landing "Play now" opens `/play?now`, which starts at once with the last settings.
+- The setup form starts with a **Play again** button whenever there are saved settings.
+- A first-time visitor starts at level 1 ("For your first games"), not level 3.
+
+**The result card has three moods.** Same card, same place:
+- **You win**: the celebration first, then the card.
+- **Draw**: the celebration in ink only.
+- **You lost**: no celebration. The card fades in as before, and the copy stays plain ("Checkmate on move 31").
+
+The card's buttons:
+- **Rematch**, plus **Easier** / **Harder** (level ±1, which also becomes the saved level).
+- **Review game**, **View board** (hides the card; "Show result" in the controls brings it back), and **New setup**.
+- After a loss, **Take back last move** reopens the game and marks it *assisted*.
+
+The XP earned shows as one mono line under the reason: `+25 XP — first win at level 4`.
+
+**The celebration (`src/components/Celebration.tsx`)**
+- The word ("Checkmate", "You win", "Draw") is set across the board in the display face and the theme's display case, as paper on an ink block.
+- It scales 1.6 → 0.96 → 1 over 420 ms.
+- Twelve rules (ink, with a 2px paper edge so they read on dark squares) fly out from behind it over 1 s (`fly` keyframes, a slower and shorter cousin of the brilliant `ray`). A win draws every third rule in `--color-accent`, the one drop of red.
+- It starts 700 ms after the mating move (once the king has fallen) and clears after 1.5 s. The result card then rises, so its rise delay is 2.2 s after a celebrated result.
+- Under reduced motion, the word shows for the same time with no movement and no rules.
+- Every colour comes from theme tokens.
+
+**Hint.** Against the computer, a **Hint** button runs the review engine (`useLiveEval`) on the live position and draws its best move as the `best` arrow until the next move. A game with a hint is assisted.
+
+**Sounds** (added to the §6 table)
+
+| Event | Sound |
+|---|---|
+| win | rising C5–E5–G5–C6 bells |
+| draw | two level G5 bells |
+| loss | a soft falling E5–C5 pair, quieter than the end bells |
+| illegal tap or drop in Play | the existing `illegal` buzz; the selected piece shudders once |
+
+The old `end` bells stay for a decisive friend game on one device (there is no "you" to cheer) and for watching.
+
+**Games earn XP** (`src/learn/play.ts`, `awardGame()`, which goes through `award()` as §13 requires). Anti-farming rules come first. A game pays only if:
+- it reached move 10 or ended in mate;
+- you didn't resign before move 10;
+- your XP from games today is under 60 (the last payment is cut to fit). The first-win bonus is outside the cap, since each level pays it only once.
+
+| Event | XP |
+|---|---|
+| Finish a game vs the computer | 3 |
+| Win vs the computer | 5 + level |
+| First unassisted win at a level (once per level) | 20 + 10 × level |
+| Finish an online game *(when online is wired)* | 5 |
+| Online win | 10 |
+
+- Assisted games get the finish XP only. Friend games on one device earn nothing.
+- New quests in the "rest of the site" pool: *Win a game against the computer* and *Finish a game against the computer*.
+- New **Play** badges, one for each computer level beaten (1, 3, 5, 7, 8), plus *Hat trick* (three unassisted wins in a row vs the computer). `awardGame()` checks them right away, so they're announced on the Play page too.
+- Finished games vs the computer go into Analysis "Recent" automatically, so "Review game" isn't the only way back to them.
+
+**Keys sheet (`src/components/ShortcutSheet.tsx`)**
+- A quiet **Keys** button in the controls, or the **?** key, opens a native `<dialog>`: a 2px ink frame on paper, the heading "Keys", then a ruled two-column list. Keys are in mono label case.
+- The backdrop is ink at 45%. Escape, Close or a click outside shuts it.
+- On Play, Review and Puzzles.
+
+**Review**
+- While Stockfish grades, a 3px ink rule fills across the top of the board, the scan to four fifths and the deep check the rest. It is a `progressbar`; the corner text stays.
+- **Prev key move / Next key move** buttons (also Shift+← / →) jump between the bottom side's blunders, misses, mistakes, inaccuracies, brilliant moves and great moves. Flip to follow the other player.
+- When the review is done and the bottom side has mistakes, misses or blunders (inaccuracies if there are none), a filled **Retry your mistakes (N)** button opens Retry (`src/pages/ReviewRetry.tsx`). This is the play frame with:
+  - corners: `RETRY — 1 OF 3`, `YOU PLAY — BLACK`, `FOUND FIRST TRY — 0 OF 3`, `ENGINE ARROW — HIDDEN`;
+  - the position before the mistake, with the opponent's last move marked;
+  - a prompt such as "In the game you played Nf6, an inaccuracy. Find a better move."
+- The engine's first choice passes ("Found it", the `great` sound and the best badge). So does its second choice when it is within 5 win-percentage points ("Good enough"). Anything else gets the `mistake` sound and one plain line. Replaying the game's own move is called out by name.
+- **Show me** draws the best-move arrow; **Skip** moves on. A ruled list below tracks each mistake: found, found on the 2nd try, or shown.
+- XP: a mistake fixed on the first try pays 3, once per game and move. A freshly finished review pays 5, for the first three new games a day. A new quest: *Review one of your games*.
+
+**Learn**
+- The Learn tabs go from ten to eight: Overview, Roadmap, Lessons, Review, Puzzles, Arcade, Openings, Endgames. Middlegame (the puzzle themes) lights Puzzles, and Badges lights Overview. Both pages are still linked from the hub.
+- The hub opens with the **Continue** card and the review row, then the player band. The daily-goal picker folds to one line, `Goal — Regular, 25 XP a day · change`.
+- Puzzles:
+  - The first slip says "Missed — that counts for your rating. Keep going for practice".
+  - **Solution** asks once ("Show it? Counts as a miss"), unless a slip has already cost the puzzle.
+  - A checkbox, *Next puzzle by itself after a clean solve* (setting `autoNext`, off by default).
+  - **Next step — …** appears once a roadmap goal is met.
+  - Rated streaks of 3, 5, 10, 20, 30 and 50 get the small celebration ("5 in a row", 8 rules).
+  - Keys: N next, H hint, R retry, S solution.
+- Openings: a finished line offers **Practise from memory** (or **Once more, no slips**) and **Next opening — …**.
+- Arcade: **Back to modes** in the middle of a scoring run asks once ("Leave? The run is scored"), then ends the run with its XP instead of throwing it away.
+
+**Online and home**
+- Home hero: Play now, **Play online**, Review a game, Start learning. The Famous games door becomes an **Online** door; famous games keep their featured row lower down.
+- Lobby:
+  - The searching tile counts up: `Searching — 0:42 · tap to stop`.
+  - After 30 s, and in the empty "Players waiting" list (renamed from "Open seeks"), a text button offers the computer. It cancels the seek and goes to `/play?now`.
+  - Guests see "Guests play casual games. Sign in to play rated" under the Rated / Casual switch.
+- Online game:
+  - The same result sounds, celebration (players and spectators alike, none for a loss) and `awardGame()` (online 5 / 10).
+  - The provisional `?` has a "New rating" tooltip.
+  - A one-time premove tip sits under the status line ("Got it" dismisses it for good).
+- `.link-button` is a plain button styled as underlined running text, for actions inside sentences.
+
+## 20. Block, report, moderate (added 2026-12-03)
+
+Safety tools for online play, ready before real players arrive (ROADMAP.md Phase 3). Like the rest of the online pages: ink frames and rules, mono `LABEL — VALUE` micro-copy, **no red**. A report or a sanction is serious, but it is not an error state.
+
+- **Block** (profile button, `aria-pressed`): blocked pairs are never paired, can't take each other's seeks or challenge links, don't see each other's seeks, and their chat isn't delivered to each other (it's still saved, for reports). A mono line under the buttons says what a block does.
+- **Report dialog** (`ReportDialog`, a native `<dialog>` so focus stays inside and Escape closes it): paper card in a 2px ink frame with a paper outline, on a 45% ink backdrop. Four reasons as a 2-column segmented control (label plus a one-line hint), an optional note (500 characters, required for "Other") with a live counter, then Send report / Cancel. Opened from a profile, or from a finished game's controls (with the game attached). Afterwards: "Report sent", plus a pointer to Block. Accounts only; 5 a day; one open report per pair.
+- **Marked and closed profiles:** an ink-framed `online__banner`: "This player broke the fair-play rules…" (ratings hidden) or "This account has been closed by a moderator" (no games listed).
+- **A moderator’s warning** shows on every page as a full-width ink bar above the nav: "From the moderators — …" and a paper "I understand" button that clears it.
+- **`/mod` (Moderation)**, linked as "Mod" in the nav for mods and admins only:
+  - Header with counts and a "Look up a player" search.
+  - Two columns on desktop (4/8): the **queue**, open reports grouped one row per player (count, reasons, age, Open); and the **player panel**.
+  - Player panel: name, join date and record, status **flags** (outlined chips; a standing sanction, closed or marked, is an ink-filled chip), ratings in one mono line; an ink-framed **actions** box (note, then Warn, Mute 24 h / 7 days or Unmute, Mark engine / boosting or Remove mark, Close account (two-step confirm) or Reopen, and for admins Make / Remove moderator); then reports against them (the selected one has an ink left rule and a Dismiss button), the selected report's saved game chat, recent games and the moderation log.
+  - Every action is logged. Warn, mute, mark and close settle all of the player's open reports; dismiss closes one.
+- **Rules that aren't visible:** a mark pairs the player only with other marked players, and their games no longer move opponents' ratings. A chat filter masks a short list of slurs (first letter kept); three in a day earn an automatic 24-hour mute, logged as "system". Chat of a game with an open report is kept past the usual 30 days. The first admins come from `ADMIN_USERS`; admins appoint moderators on `/mod`.
+
+## 21. Rating graph, leaderboard, follows, direct challenges (added 2026-12-03)
+
+ROADMAP.md Phase 4. Same online language: ink rules and frames, mono `LABEL — VALUE` lines, display numerals, no red.
+
+- **Rating graph** (`RatingGraph`, on profiles under a **Rating** heading with a Leaderboard link): one tab per speed that has rated games (opens on the speed with the most games). A 2px ink line over an 8% ink wash in a 1px ink frame, 140px tall. Points are spaced **by game, not by date**, so a busy evening and a quiet month read the same. High and low labels sit in a mono gutter left of the frame; a dashed cursor and a paper dot with an ink ring follow the pointer, and the reading (`1687 — 2026.11.27`) sits under the frame. A mono summary above: games, high, low, change overall. Hidden for marked and closed accounts, like their ratings.
+- **Leaderboard** (`/leaderboard`): four speed tabs (in the URL as `?speed=`), then "You — #3 in blitz — 1687" (or how to get ranked), then a ruled list of the top 50: big muted rank numeral (ink for the top three), name, mono games and "online", big rating numeral on the right. Your own row gets a paper-2 fill and an ink left rule. Only **settled** ratings count (rd under 110, the same line as the "?" provisional mark); closed and marked accounts never appear. Empty speeds get a short "Nobody yet" with Play online. Linked from profiles, the lobby's Following panel and (for guests) under the lobby lists; not in the main nav, which is full.
+- **Follow** (profile button, `aria-pressed`, reads "Following" when on) with a follower count under the join line. The lobby gets a **Following** panel after the lists: playing first (Watch), then online (Challenge), then offline rows at 60% opacity; live, because it rides on the lobby message.
+- **Direct challenge:** a **Challenge** button (solid, the first in the row) on the profiles of signed-in players who are online and not playing; otherwise a mono line says you can challenge them when they're online. It opens a dialog (the report dialog's frame): time, rated or casual, your side. It shares the lobby's "Play a friend" choices, so the last settings stick. The sender waits on the challenge page ("Challenge sent to dan — waiting for dan to answer", three minutes, withdrawn if they leave the site); a decline turns it into "dan declined". Anyone else opening the link sees "This challenge is for dan".
+- **Incoming challenge card:** ink card, paper border and ink outline, **bottom left** (the Learn toasts own bottom right), on every page: "eve (1460) challenges you", a mono line with the clock and your side, a paper Accept and an outlined Decline. The "start" sound plays once when it arrives. Accepting goes straight to the game.
+- **Signed-in players now stay connected on every page** (guests still connect only on the online pages), so followers see them online and challenges reach them while they read a lesson.

@@ -244,6 +244,9 @@ export function questsFor(day: string, goal: number): Quest[] {
     { id: 'steps', title: 'Clear 3 lesson steps', metric: 'lessonSteps', target: 3, xp: 15 },
     { id: 'endgame', title: 'Win an endgame drill', metric: 'endgames', target: 1, xp: 20 },
     { id: 'opening', title: 'Play through an opening', metric: 'openings', target: 1, xp: 15 },
+    { id: 'beat-computer', title: 'Win a game against the computer', metric: 'computerWins', target: 1, xp: 20 },
+    { id: 'play-computer', title: 'Finish a game against the computer', metric: 'computerGames', target: 1, xp: 15 },
+    { id: 'review', title: 'Review one of your games', metric: 'reviews', target: 1, xp: 15 },
     { id: 'xp', title: `Earn ${Math.round(goal * 1.5)} XP`, metric: 'xp', target: Math.round(goal * 1.5), xp: 15 },
   ])
   return [puzzle, skill, other]

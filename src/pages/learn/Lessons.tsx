@@ -1,37 +1,38 @@
-import { Chess } from 'chess.js'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Footer } from '../../components/Footer'
 import { Nav } from '../../components/Nav'
 import { LearnTabs } from './LearnTabs'
-import { resultOf } from '../../game/rules'
 import type { Color } from '../../game/types'
-import { LESSONS, type LessonStep, type StepLesson } from '../../learn/lessons'
+import { LESSONS, type StepLesson } from '../../learn/lessons'
+import { lessonStarTotal, PHASE_TITLE, planLesson, planReady, stepXp, type PlanPhase, type PlanStep } from '../../learn/lessonPlan'
 import { useProgress } from '../../learn/progress'
 import { award } from '../../learn/game'
+import { loadPuzzles, type Puzzle } from '../../learn/puzzles'
+import { addCard, dueCards, useReview } from '../../learn/review'
 import { STAGES, useRoadmap } from '../../learn/roadmap'
-import { useLineTrainer } from '../../learn/useLineTrainer'
 import { play } from '../../sound/sounds'
-import { Prompt, TrainerShell } from './TrainerShell'
+import { TrainerShell } from './TrainerShell'
+import { starString, stepBoard, StepNote, StepPlayControls, StepPrompt } from './StepParts'
+import { useStep, type StepResult } from './useStep'
 
 const NAMES: Record<Color, string> = { w: 'White', b: 'Black' }
 
 /** The stage a lesson sits in on the roadmap. */
 const stageOf = (id: string) => STAGES.find((s) => s.steps.some((x) => x.kind === 'lesson' && x.id === id))
 
-/** A step as the trainer needs it: start FEN and the line in long algebraic. */
-function compile(step: LessonStep) {
-  const c = new Chess(step.fen)
-  if (step.from) for (const m of step.from) c.move(m)
-  const fen = c.fen()
-  const moves = step.moves.map((san) => c.move(san).lan)
-  let acceptLast: string[] | undefined
-  if (step.alt?.length) {
-    const back = new Chess(fen)
-    for (const lan of moves.slice(0, -1)) back.move({ from: lan.slice(0, 2), to: lan.slice(2, 4), promotion: lan[4] })
-    acceptLast = step.alt.map((san) => new Chess(back.fen()).move(san).lan)
-  }
-  return { fen, moves, acceptLast, user: (fen.split(' ')[1] === 'b' ? 'b' : 'w') as Color }
+/** The ink row that leads the lessons index and the hub while reviews are due. */
+export function ReviewRow() {
+  const due = dueCards(useReview()).length
+  if (!due) return null
+  return (
+    <Link to="/learn/review" className="reviewrow on-ink">
+      <span className="mono mono--sm mono--mute">Before new lessons</span>
+      <span className="reviewrow__title">Review — {due} due</span>
+      <span className="reviewrow__body">Positions you missed, back at the moment you are about to forget them.</span>
+      <span className="reviewrow__go mono mono--sm">start</span>
+    </Link>
+  )
 }
 
 export function LessonsIndex() {
@@ -46,8 +47,9 @@ export function LessonsIndex() {
             <Link to="/learn">Learn</Link> — lessons
           </p>
           <h1>Lessons</h1>
-          <p className="lead">Short guided lessons, one idea at a time. Each step is a position and a task: find the move, read why it works, go on.</p>
+          <p className="lead">One idea per lesson, learned by playing it: watch it once, try it with help, then solve it alone, drill it on real games and mix it with what came before. Missed positions come back for review.</p>
         </header>
+        <ReviewRow />
         {STAGES.map((s, si) => {
           const ls = LESSONS.filter((l) => stageOf(l.id)?.id === s.id)
           if (!ls.length) return null
@@ -62,13 +64,17 @@ export function LessonsIndex() {
               <ol className="rows">
                 {ls.map((l) => {
                   const done = p.lessons.includes(l.id)
+                  const { earned, max } = lessonStarTotal(l, p.lessonStars[l.id])
+                  const state = done ? 'done' : earned ? 'in progress' : 'start'
                   return (
                     <li key={l.id}>
-                      <Link to={`/learn/lessons/${l.id}`} className="row">
-                        <span className="row__eco mono mono--sm mono--mute">{l.steps.length} steps</span>
+                      <Link to={`/learn/lessons/${l.id}`} className="row" aria-label={`${l.title}: ${state}, ${Math.min(earned, max)} of ${max} stars`}>
+                        <span className="row__eco mono mono--sm mono--mute">
+                          {Math.min(earned, max)}/{max} ★
+                        </span>
                         <span className="row__title">{l.title}</span>
                         <span className="row__body">{l.blurb}</span>
-                        <span className={`row__state mono mono--sm${done ? '' : ' mono--mute'}`}>{done ? 'done' : 'start'}</span>
+                        <span className={`row__state mono mono--sm${done ? '' : ' mono--mute'}`}>{state}</span>
                       </Link>
                     </li>
                   )
@@ -90,109 +96,131 @@ export function LessonPage() {
   return <Lesson key={lesson.id} lesson={lesson} />
 }
 
-function Lesson({ lesson }: { lesson: StepLesson }) {
-  const [stepIndex, setStepIndex] = useState(0)
-  const [attempt, setAttempt] = useState(0)
-  /** Steps finished in this visit (solved or shown). */
-  const [cleared, setCleared] = useState<Set<number>>(new Set())
-  const [progress, update] = useProgress()
-  const road = useRoadmap()
-  const step = lesson.steps[stepIndex]
-  const c = useMemo(() => compile(step), [step])
-  const t = useLineTrainer({ key: `${lesson.id}:${stepIndex}:${attempt}`, startFen: c.fen, moves: c.moves, user: c.user, acceptAnyMate: step.anyMate, acceptLast: c.acceptLast, replyDelay: 600 })
-  const stage = stageOf(lesson.id)
-  const complete = cleared.size === lesson.steps.length
+/** Steps grouped by phase, in order, for the pips. */
+function groups(plan: PlanStep[]) {
+  const out: { phase: PlanPhase; items: { step: PlanStep; i: number }[] }[] = []
+  plan.forEach((step, i) => {
+    const g = out.at(-1)
+    if (g && g.phase === step.phase) g.items.push({ step, i })
+    else out.push({ phase: step.phase, items: [{ step, i }] })
+  })
+  return out
+}
 
-  // A finished step counts; the last one finishes the lesson.
+function Lesson({ lesson }: { lesson: StepLesson }) {
+  const [puzzles, setPuzzles] = useState<Puzzle[] | null>(null)
   useEffect(() => {
-    if (t.status === 'playing') return
-    if (t.status === 'solved') play('great', 180)
-    if (t.status === 'solved' && !cleared.has(stepIndex)) award({ xp: t.mistakes ? 1 : 3, add: { lessonSteps: 1 }, label: t.mistakes ? 'Lesson step' : 'Lesson step, first try' })
-    setCleared((s) => (s.has(stepIndex) ? s : new Set(s).add(stepIndex)))
-  }, [t.status]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!complete) return
-    if (progress.lessons.includes(lesson.id)) {
-      award({ xp: 5, label: 'Lesson, reviewed' })
-      return
+    if (!lesson.drill) return
+    void loadPuzzles()
+      .then(setPuzzles)
+      .catch(() => setPuzzles([]))
+  }, [lesson.drill])
+  const plan = useMemo(() => planLesson(lesson, puzzles), [lesson, puzzles])
+  const ready = planReady(lesson, puzzles)
+  const [progress, update] = useProgress()
+  const stars = useMemo(() => progress.lessonStars[lesson.id] ?? {}, [progress.lessonStars, lesson.id])
+  const starOf = (s: PlanStep) => stars[s.key] ?? 0
+  const road = useRoadmap()
+
+  // Open where you left off: the first step without a star.
+  const [chosen, setChosen] = useState<number | null>(null)
+  const firstOpen = plan.findIndex((s) => !starOf(s))
+  const stepIndex = Math.min(chosen ?? (firstOpen < 0 ? 0 : firstOpen), plan.length - 1)
+  const [attempt, setAttempt] = useState(0)
+  const step = plan[stepIndex]
+  const complete = ready && plan.every((s) => starOf(s) > 0)
+  const stage = stageOf(lesson.id)
+
+  const finish = (r: StepResult) => {
+    // Stay on this step: its new star must not move "where you left off" under the student.
+    setChosen(stepIndex)
+    const before = starOf(step)
+    if (r.stars > before) {
+      update((p) => ({ ...p, lessonStars: { ...p.lessonStars, [lesson.id]: { ...(p.lessonStars[lesson.id] ?? {}), [step.key]: r.stars } } }))
+      const xp = stepXp(r.stars) - stepXp(before)
+      award({ xp, add: before ? {} : { lessonSteps: 1 }, label: r.stars === 3 ? 'Lesson step, first try' : 'Lesson step' })
     }
+    // Missed on your own: it comes back for review.
+    if ((step.phase === 'solo' || step.phase === 'drill' || step.phase === 'check') && r.stars < 3) addCard(step.ref, step.lessonId)
+  }
+  const s = useStep(step, `${lesson.id}:${step.key}:${attempt}`, finish)
+
+  // Every step starred: the lesson is done.
+  useEffect(() => {
+    if (!complete || progress.lessons.includes(lesson.id)) return
     play('brilliant', 260)
     award({ xp: 25, add: { lessons: 1 }, label: `Lesson — ${lesson.title}` })
-    update((p) => ({ ...p, lessons: [...p.lessons, lesson.id] }))
+    update((p) => ({ ...p, lessons: p.lessons.includes(lesson.id) ? p.lessons : [...p.lessons, lesson.id] }))
   }, [complete]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [flash, setFlash] = useState<{ square: string; n: number; fenAfter: string } | null>(null)
-  useEffect(() => {
-    if (!t.wrong) return
-    setFlash(t.wrong)
-    const id = window.setTimeout(() => setFlash(null), 1000)
-    return () => window.clearTimeout(id)
-  }, [t.wrong])
-
   const go = (i: number) => {
-    setStepIndex(i)
+    setChosen(i)
     setAttempt((a) => a + 1)
   }
-  const lastStep = stepIndex === lesson.steps.length - 1
-  const nextOpen = lesson.steps.findIndex((_, i) => !cleared.has(i) && i !== stepIndex)
-  const arrows = t.hinted && t.expected ? [{ from: t.expected.slice(0, 2), to: t.expected.slice(2, 4), tone: 'best' as const }] : []
-  const lastUser = [...t.played].reverse().find((m) => m.color === c.user)
-  const annotation = flash
-    ? { square: flash.square, kind: 'mistake' as const, key: `w${flash.n}` }
-    : lastUser && t.status === 'solved'
-      ? { square: lastUser.to, kind: (t.mistakes ? 'best' : 'great') as 'great' | 'best', key: `${stepIndex}:${attempt}` }
-      : null
-
-  const prompt = (() => {
-    if (t.status === 'solved') return { head: t.mistakes ? 'Got it' : 'Correct', sub: step.done, tone: 'done' as const }
-    if (t.status === 'revealed') return { head: 'Here is the move', sub: step.done ?? 'Watch it, then try the step again or go on.', tone: 'bad' as const }
-    if (flash) {
-      const r = resultOf(flash.fenAfter)
-      if (r?.status === 'stalemate') return { head: 'That is stalemate', sub: 'No check and no legal move: the game would be a draw. Find a move that gives check.', tone: 'bad' as const }
-      return { head: 'Not that one', sub: `Try again: ${step.task.toLowerCase()}.`, tone: 'bad' as const }
-    }
-    if (t.turn !== c.user) return { head: t.index ? 'Good. The reply…' : `${NAMES[t.turn]} moves…`, tone: t.index ? ('good' as const) : null }
-    return { head: step.task }
-  })()
-
-  // After the last step: where the roadmap goes next (skipping this lesson).
-  const after = road.next && !(road.next.step.key === `l:${lesson.id}`) ? road.next.step : null
+  const lastStep = stepIndex === plan.length - 1
+  const nextOpen = plan.findIndex((x, i) => !starOf(x) && i !== stepIndex)
+  const after = road.next && road.next.step.key !== `l:${lesson.id}` ? road.next.step : null
+  const { annotation, mated } = stepBoard(s, step, `${step.key}:${attempt}`)
+  const t = s.t
+  const showTakeaways = complete && t.status === 'solved' && (lastStep || nextOpen < 0)
 
   return (
     <TrainerShell
       title={lesson.title}
-      corners={{ tl: ['Lesson', lesson.title], tr: ['You play', NAMES[c.user]], bl: ['Step', `${stepIndex + 1} of ${lesson.steps.length}`], br: ['Stage', stage?.title ?? '—'] }}
-      position={t.position}
-      orientation={c.user}
-      selected={t.selected}
-      targets={t.targets}
-      interactive={t.status === 'playing' && t.turn === c.user}
+      corners={{ tl: ['Lesson', lesson.title], tr: ['You play', NAMES[step.user]], bl: [PHASE_TITLE[step.phase], `step ${stepIndex + 1} of ${plan.length}`], br: ['Stage', stage?.title ?? '—'] }}
+      position={s.position}
+      orientation={step.user}
+      selected={s.detour ? null : t.selected}
+      targets={s.detour ? [] : t.targets}
+      interactive={s.interactive}
       pendingPromotion={t.pendingPromotion}
       onSelect={t.select}
       onMove={t.attemptMove}
       onPromote={t.promote}
       onCancelPromotion={t.cancelPromotion}
       annotation={annotation}
-      arrows={arrows}
-      mated={resultOf(t.fen)?.status === 'checkmate' ? t.position.checkSquare : null}
-      boardLabel={`${lesson.title}, step ${stepIndex + 1}: ${step.task}. You play ${NAMES[c.user]}.`}
+      arrows={s.arrows}
+      mated={mated}
+      boardLabel={`${lesson.title}, ${PHASE_TITLE[step.phase].toLowerCase()} step ${stepIndex + 1}: ${step.task}. You play ${NAMES[step.user]}.`}
       side={
         <>
           <p className="mono mono--sm">
             <Link to="/learn/lessons">Lessons</Link> — <Link to="/learn/roadmap">{stage?.title.toLowerCase() ?? 'roadmap'}</Link>
           </p>
           <h2 className="trainer__title">{lesson.title}</h2>
-          <ol className="steps" aria-label="Steps">
-            {lesson.steps.map((s, i) => (
-              <li key={s.task}>
-                <button type="button" className={`steps__pip${i === stepIndex ? ' steps__pip--on' : ''}${cleared.has(i) ? ' steps__pip--done' : ''}`} aria-current={i === stepIndex ? 'step' : undefined} aria-label={`Step ${i + 1}: ${s.task}${cleared.has(i) ? ', done' : ''}`} onClick={() => go(i)}>
-                  {i + 1}
-                </button>
-              </li>
+          <div className="phases" role="group" aria-label="Steps">
+            {groups(plan).map((g) => (
+              <div key={g.phase} className="phases__group">
+                <p className="mono mono--sm mono--mute phases__label">{PHASE_TITLE[g.phase]}</p>
+                <ol className="steps">
+                  {g.items.map(({ step: x, i }) => {
+                    const n = starOf(x)
+                    return (
+                      <li key={x.key}>
+                        <button
+                          type="button"
+                          className={`steps__pip${i === stepIndex ? ' steps__pip--on' : ''}${n ? ' steps__pip--done' : ''}`}
+                          aria-current={i === stepIndex ? 'step' : undefined}
+                          aria-label={`Step ${i + 1}, ${PHASE_TITLE[x.phase]}: ${x.task}${n ? `, ${n} of 3 stars` : ''}`}
+                          onClick={() => go(i)}
+                        >
+                          <span>{i + 1}</span>
+                          {n ? (
+                            <span className="steps__stars" aria-hidden="true">
+                              {starString(n)}
+                            </span>
+                          ) : null}
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ol>
+              </div>
             ))}
-          </ol>
-          <Prompt {...prompt} />
-          {complete && t.status !== 'playing' && (lastStep || nextOpen < 0) ? (
+            {!ready ? <p className="mono mono--sm mono--mute phases__label">Drill — loading puzzles…</p> : null}
+          </div>
+          <StepPrompt s={s} step={step} />
+          {showTakeaways ? (
             <div className="trainer__note">
               <p className="mono mono--sm">Lesson complete — remember</p>
               <ul className="ideas">
@@ -202,45 +230,45 @@ function Lesson({ lesson }: { lesson: StepLesson }) {
               </ul>
             </div>
           ) : (
-            <div className="trainer__note">
-              <p>{step.text}</p>
+            <StepNote s={s} step={step} />
+          )}
+          {t.status === 'playing' ? (
+            <StepPlayControls s={s} step={step} />
+          ) : t.status === 'revealed' ? (
+            <div className="play__controls">
+              <button type="button" className="btn btn--sm" onClick={() => go(stepIndex)} autoFocus>
+                Now you try
+              </button>
+              {!lastStep ? (
+                <button type="button" className="btn btn--quiet btn--sm" onClick={() => go(stepIndex + 1)}>
+                  Skip for now
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="play__controls">
+              {!lastStep ? (
+                <button type="button" className="btn btn--sm" onClick={() => go(stepIndex + 1)} autoFocus>
+                  Next step
+                </button>
+              ) : nextOpen >= 0 ? (
+                <button type="button" className="btn btn--sm" onClick={() => go(nextOpen)} autoFocus>
+                  Step {nextOpen + 1} is left
+                </button>
+              ) : after ? (
+                <Link className="btn btn--sm" to={after.to} autoFocus>
+                  Next — {after.title}
+                </Link>
+              ) : (
+                <Link className="btn btn--sm" to="/learn/roadmap" autoFocus>
+                  Back to the roadmap
+                </Link>
+              )}
+              <button type="button" className="btn btn--quiet btn--sm" onClick={() => go(stepIndex)}>
+                Again
+              </button>
             </div>
           )}
-          <div className="play__controls">
-            {t.status === 'playing' ? (
-              <>
-                <button type="button" className="btn btn--quiet btn--sm" onClick={t.hint} disabled={t.turn !== c.user}>
-                  Hint
-                </button>
-                <button type="button" className="btn btn--quiet btn--sm" onClick={t.reveal}>
-                  Show me
-                </button>
-              </>
-            ) : (
-              <>
-                {!lastStep ? (
-                  <button type="button" className="btn btn--sm" onClick={() => go(stepIndex + 1)} autoFocus>
-                    Next step
-                  </button>
-                ) : nextOpen >= 0 ? (
-                  <button type="button" className="btn btn--sm" onClick={() => go(nextOpen)} autoFocus>
-                    Step {nextOpen + 1} is left
-                  </button>
-                ) : after ? (
-                  <Link className="btn btn--sm" to={after.to} autoFocus>
-                    Next — {after.title}
-                  </Link>
-                ) : (
-                  <Link className="btn btn--sm" to="/learn/roadmap" autoFocus>
-                    Back to the roadmap
-                  </Link>
-                )}
-                <button type="button" className="btn btn--quiet btn--sm" onClick={() => setAttempt((a) => a + 1)}>
-                  Again
-                </button>
-              </>
-            )}
-          </div>
         </>
       }
     />

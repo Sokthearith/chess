@@ -96,6 +96,63 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE users ADD COLUMN recovery_hash TEXT;
   `,
+  // 4: blocks, reports and moderation.
+  `
+  CREATE TABLE blocks (
+    blocker_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    blocked_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (blocker_id, blocked_id)
+  );
+  CREATE TABLE reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    reporter_id TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    game_id TEXT,
+    reason TEXT NOT NULL CHECK (reason IN ('cheating', 'abuse', 'sandbagging', 'other')),
+    note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+    created_at INTEGER NOT NULL,
+    handled_by TEXT,
+    handled_at INTEGER,
+    outcome TEXT
+  );
+  CREATE INDEX reports_status ON reports(status, created_at);
+  CREATE INDEX reports_target ON reports(target_id, created_at);
+  CREATE INDEX reports_reporter ON reports(reporter_id, created_at);
+  CREATE TABLE mod_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    mod_id TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX mod_log_target ON mod_log(target_id, at);
+  ALTER TABLE users ADD COLUMN muted_until INTEGER;
+  ALTER TABLE users ADD COLUMN banned_at INTEGER;
+  ALTER TABLE users ADD COLUMN ban_reason TEXT;
+  ALTER TABLE users ADD COLUMN mark TEXT;
+  ALTER TABLE users ADD COLUMN notice TEXT;
+  `,
+  // 5: leaderboards (a rating column per speed, read from the ratings JSON) and follows.
+  `
+  ALTER TABLE users ADD COLUMN bullet_rating REAL GENERATED ALWAYS AS (json_extract(ratings, '$.bullet.rating')) VIRTUAL;
+  ALTER TABLE users ADD COLUMN blitz_rating REAL GENERATED ALWAYS AS (json_extract(ratings, '$.blitz.rating')) VIRTUAL;
+  ALTER TABLE users ADD COLUMN rapid_rating REAL GENERATED ALWAYS AS (json_extract(ratings, '$.rapid.rating')) VIRTUAL;
+  ALTER TABLE users ADD COLUMN classical_rating REAL GENERATED ALWAYS AS (json_extract(ratings, '$.classical.rating')) VIRTUAL;
+  CREATE INDEX users_bullet ON users(bullet_rating DESC);
+  CREATE INDEX users_blitz ON users(blitz_rating DESC);
+  CREATE INDEX users_rapid ON users(rapid_rating DESC);
+  CREATE INDEX users_classical ON users(classical_rating DESC);
+  CREATE TABLE follows (
+    follower_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    followee_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (follower_id, followee_id)
+  );
+  CREATE INDEX follows_followee ON follows(followee_id);
+  `,
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS.length
@@ -153,6 +210,9 @@ export function secret(): string {
 /* ------------------------------------------------------------------- users */
 
 export type Ratings = Record<Speed, Glicko>
+export type Role = 'user' | 'mod' | 'admin'
+/** A fair-play mark: 'engine' (computer help) or 'boost' (sandbagging or boosting). */
+export type Mark = 'engine' | 'boost'
 
 export interface UserRow {
   id: string
@@ -162,6 +222,14 @@ export interface UserRow {
   createdAt: number
   /** scrypt hash of the account's recovery code, or null if it never made one. */
   recoveryHash: string | null
+  role: Role
+  mark: Mark | null
+  /** Chat is refused until this time (ms), if set. */
+  mutedUntil: number | null
+  bannedAt: number | null
+  banReason: string | null
+  /** A moderator's warning the player has not acknowledged yet. */
+  notice: string | null
 }
 
 function freshRatings(): Ratings {
@@ -178,6 +246,12 @@ function toUser(row: Record<string, unknown> | undefined): UserRow | null {
     ratings: { ...freshRatings(), ...stored },
     createdAt: Number(row.created_at),
     recoveryHash: row.recovery_hash ? String(row.recovery_hash) : null,
+    role: row.role === 'admin' || row.role === 'mod' ? row.role : 'user',
+    mark: row.mark === 'engine' || row.mark === 'boost' ? row.mark : null,
+    mutedUntil: row.muted_until === null || row.muted_until === undefined ? null : Number(row.muted_until),
+    bannedAt: row.banned_at === null || row.banned_at === undefined ? null : Number(row.banned_at),
+    banReason: row.ban_reason ? String(row.ban_reason) : null,
+    notice: row.notice ? String(row.notice) : null,
   }
 }
 
@@ -218,6 +292,31 @@ export function setRecovery(id: string, recoveryHash: string) {
   db.prepare('UPDATE users SET recovery_hash = ? WHERE id = ?').run(recoveryHash, id)
 }
 
+export function setRole(id: string, role: Role) {
+  db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, id)
+}
+
+export function setMute(id: string, until: number | null) {
+  db.prepare('UPDATE users SET muted_until = ? WHERE id = ?').run(until, id)
+}
+
+export function setBan(id: string, reason: string | null) {
+  db.prepare('UPDATE users SET banned_at = ?, ban_reason = ? WHERE id = ?').run(reason === null ? null : Date.now(), reason, id)
+}
+
+export function setMark(id: string, mark: Mark | null) {
+  db.prepare('UPDATE users SET mark = ? WHERE id = ?').run(mark, id)
+}
+
+export function setNotice(id: string, notice: string | null) {
+  db.prepare('UPDATE users SET notice = ? WHERE id = ?').run(notice, id)
+}
+
+/** Everyone with a fair-play mark, for the pairing pools. */
+export function markedIds(): string[] {
+  return (db.prepare('SELECT id FROM users WHERE mark IS NOT NULL').all() as { id: string }[]).map((r) => r.id)
+}
+
 /** One point on a player's rating graph, written after every rated game. */
 export function addRatingHistory(userId: string, speed: Speed, g: Glicko, gameId: string) {
   db.prepare('INSERT INTO rating_history (user_id, speed, rating, rd, game_id, at) VALUES (?, ?, ?, ?, ?, ?)').run(
@@ -230,11 +329,69 @@ export function addRatingHistory(userId: string, speed: Speed, g: Glicko, gameId
   )
 }
 
-export function ratingHistory(userId: string, speed: Speed): { rating: number; at: number }[] {
-  return db.prepare('SELECT rating, at FROM rating_history WHERE user_id = ? AND speed = ? ORDER BY at').all(userId, speed) as {
-    rating: number
-    at: number
-  }[]
+/** A player's rating after each rated game in one speed, oldest first (the latest `limit`). */
+export function ratingHistory(userId: string, speed: Speed, limit = 1000): { rating: number; at: number }[] {
+  const rows = db
+    .prepare('SELECT rating, at FROM rating_history WHERE user_id = ? AND speed = ? ORDER BY at DESC, rowid DESC LIMIT ?')
+    .all(userId, speed, limit) as { rating: number; at: number }[]
+  return rows.reverse()
+}
+
+/* ------------------------------------------------------------- leaderboard */
+
+export interface LeaderRow {
+  id: string
+  username: string
+  rating: number
+  rd: number
+  games: number
+}
+
+/** The top established players in one speed: settled rating (rd under `maxRd`), not closed, not marked. */
+export function leaderboard(speed: Speed, maxRd: number, limit: number): LeaderRow[] {
+  if (!SPEEDS.includes(speed)) return []
+  const col = `${speed}_rating`
+  const rows = db
+    .prepare(
+      `SELECT id, username, ${col} AS rating, json_extract(ratings, '$.${speed}.rd') AS rd, json_extract(ratings, '$.${speed}.games') AS games
+       FROM users WHERE ${col} IS NOT NULL AND json_extract(ratings, '$.${speed}.rd') < ? AND banned_at IS NULL AND mark IS NULL
+       ORDER BY ${col} DESC, username LIMIT ?`,
+    )
+    .all(maxRd, limit) as Record<string, unknown>[]
+  return rows.map((r) => ({ id: String(r.id), username: String(r.username), rating: Number(r.rating), rd: Number(r.rd), games: Number(r.games ?? 0) }))
+}
+
+/** Where a rating would rank among the established players (1 = top). */
+export function rankOf(speed: Speed, rating: number, maxRd: number): number {
+  if (!SPEEDS.includes(speed)) return 0
+  const col = `${speed}_rating`
+  const r = db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM users WHERE ${col} > ? AND json_extract(ratings, '$.${speed}.rd') < ? AND banned_at IS NULL AND mark IS NULL`,
+    )
+    .get(rating, maxRd) as { n: number }
+  return r.n + 1
+}
+
+/* ----------------------------------------------------------------- follows */
+
+/** Players may follow this many others at most. */
+export const FOLLOW_MAX = 500
+
+export function setFollow(followerId: string, followeeId: string, on: boolean) {
+  if (on) db.prepare('INSERT OR IGNORE INTO follows (follower_id, followee_id, at) VALUES (?, ?, ?)').run(followerId, followeeId, Date.now())
+  else db.prepare('DELETE FROM follows WHERE follower_id = ? AND followee_id = ?').run(followerId, followeeId)
+}
+
+/** Every follow with the followed player's name, for the hub's in-memory map. */
+export function allFollows(): { follower: string; followee: string; name: string }[] {
+  return db
+    .prepare('SELECT f.follower_id AS follower, f.followee_id AS followee, u.username AS name FROM follows f JOIN users u ON u.id = f.followee_id')
+    .all() as { follower: string; followee: string; name: string }[]
+}
+
+export function followerCount(userId: string): number {
+  return (db.prepare('SELECT COUNT(*) AS n FROM follows WHERE followee_id = ?').get(userId) as { n: number }).n
 }
 
 /* ---------------------------------------------------------------- sessions */
@@ -409,14 +566,141 @@ export function chatOf(gameId: string, limit: number): StoredChat[] {
   return rows.reverse().map((r) => ({ userId: r.user_id, name: r.name, side: r.side === 'b' ? 'b' : 'w', text: r.text, at: r.at }))
 }
 
-/** Chat is kept for a while after a game (for reports), then deleted. */
+/** Chat is kept for a while after a game (for reports), then deleted, unless the game has an open report. */
 export const CHAT_RETAIN_MS = 30 * 24 * 3600_000
 
 export function purgeChat(now = Date.now()): number {
   const r = db
-    .prepare(`DELETE FROM chat_lines WHERE game_id IN (SELECT id FROM games WHERE status = 'ended' AND ended_at < ?)`)
+    .prepare(
+      `DELETE FROM chat_lines WHERE game_id IN (SELECT id FROM games WHERE status = 'ended' AND ended_at < ?)
+       AND game_id NOT IN (SELECT game_id FROM reports WHERE status = 'open' AND game_id IS NOT NULL)`,
+    )
     .run(now - CHAT_RETAIN_MS)
   return Number(r.changes)
+}
+
+/* -------------------------------------------------------------- moderation */
+
+export function setBlock(blockerId: string, blockedId: string, on: boolean) {
+  if (on) db.prepare('INSERT OR IGNORE INTO blocks (blocker_id, blocked_id, at) VALUES (?, ?, ?)').run(blockerId, blockedId, Date.now())
+  else db.prepare('DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?').run(blockerId, blockedId)
+}
+
+/** Every block, for the hub's in-memory set. */
+export function allBlocks(): { blocker: string; blocked: string }[] {
+  return db.prepare('SELECT blocker_id AS blocker, blocked_id AS blocked FROM blocks').all() as { blocker: string; blocked: string }[]
+}
+
+export type ReportReason = 'cheating' | 'abuse' | 'sandbagging' | 'other'
+
+export interface ReportRow {
+  id: number
+  reporterId: string
+  reporterName: string
+  targetId: string
+  targetName: string
+  gameId: string | null
+  reason: ReportReason
+  note: string
+  status: 'open' | 'closed'
+  createdAt: number
+  handledBy: string | null
+  handledAt: number | null
+  outcome: string | null
+}
+
+const REPORT_SELECT = `SELECT r.*, COALESCE(a.username, '?') AS reporter_name, COALESCE(t.username, '?') AS target_name, h.username AS handler_name
+  FROM reports r LEFT JOIN users a ON a.id = r.reporter_id LEFT JOIN users t ON t.id = r.target_id LEFT JOIN users h ON h.id = r.handled_by`
+
+function toReport(r: Record<string, unknown>): ReportRow {
+  return {
+    id: Number(r.id),
+    reporterId: String(r.reporter_id),
+    reporterName: String(r.reporter_name),
+    targetId: String(r.target_id),
+    targetName: String(r.target_name),
+    gameId: r.game_id ? String(r.game_id) : null,
+    reason: String(r.reason) as ReportReason,
+    note: String(r.note ?? ''),
+    status: r.status === 'closed' ? 'closed' : 'open',
+    createdAt: Number(r.created_at),
+    handledBy: r.handler_name ? String(r.handler_name) : null,
+    handledAt: r.handled_at === null || r.handled_at === undefined ? null : Number(r.handled_at),
+    outcome: r.outcome ? String(r.outcome) : null,
+  }
+}
+
+export function addReport(reporterId: string, targetId: string, gameId: string | null, reason: ReportReason, note: string): number {
+  const r = db
+    .prepare('INSERT INTO reports (reporter_id, target_id, game_id, reason, note, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(reporterId, targetId, gameId, reason, note, Date.now())
+  return Number(r.lastInsertRowid)
+}
+
+/** How many reports this player filed since `since`. */
+export function reportsFiledSince(reporterId: string, since: number): number {
+  const r = db.prepare('SELECT COUNT(*) AS n FROM reports WHERE reporter_id = ? AND created_at >= ?').get(reporterId, since) as { n: number }
+  return r.n
+}
+
+export function hasOpenReport(reporterId: string, targetId: string): boolean {
+  return !!db.prepare(`SELECT 1 FROM reports WHERE reporter_id = ? AND target_id = ? AND status = 'open'`).get(reporterId, targetId)
+}
+
+export function openReports(limit = 200): ReportRow[] {
+  return (db.prepare(`${REPORT_SELECT} WHERE r.status = 'open' ORDER BY r.created_at LIMIT ?`).all(limit) as Record<string, unknown>[]).map(toReport)
+}
+
+export function reportById(id: number): ReportRow | null {
+  const r = db.prepare(`${REPORT_SELECT} WHERE r.id = ?`).get(id) as Record<string, unknown> | undefined
+  return r ? toReport(r) : null
+}
+
+export function reportsAgainst(targetId: string, limit = 50): ReportRow[] {
+  return (db.prepare(`${REPORT_SELECT} WHERE r.target_id = ? ORDER BY r.created_at DESC LIMIT ?`).all(targetId, limit) as Record<string, unknown>[]).map(
+    toReport,
+  )
+}
+
+export function closeReport(id: number, modId: string, outcome: string) {
+  db.prepare(`UPDATE reports SET status = 'closed', handled_by = ?, handled_at = ?, outcome = ? WHERE id = ? AND status = 'open'`).run(
+    modId,
+    Date.now(),
+    outcome,
+    id,
+  )
+}
+
+/** Close every open report against a player (after an action that settles them). */
+export function closeReportsAgainst(targetId: string, modId: string, outcome: string) {
+  db.prepare(`UPDATE reports SET status = 'closed', handled_by = ?, handled_at = ?, outcome = ? WHERE target_id = ? AND status = 'open'`).run(
+    modId,
+    Date.now(),
+    outcome,
+    targetId,
+  )
+}
+
+export interface ModLogRow {
+  modName: string
+  action: string
+  note: string
+  at: number
+}
+
+export function logMod(modId: string, targetId: string, action: string, note: string) {
+  db.prepare('INSERT INTO mod_log (mod_id, target_id, action, note, at) VALUES (?, ?, ?, ?, ?)').run(modId, targetId, action, note, Date.now())
+}
+
+export function modLogOf(targetId: string, limit = 50): ModLogRow[] {
+  return (
+    db
+      .prepare(
+        `SELECT COALESCE(u.username, 'system') AS mod_name, l.action, l.note, l.at FROM mod_log l LEFT JOIN users u ON u.id = l.mod_id
+         WHERE l.target_id = ? ORDER BY l.at DESC, l.id DESC LIMIT ?`,
+      )
+      .all(targetId, limit) as { mod_name: string; action: string; note: string; at: number }[]
+  ).map((r) => ({ modName: r.mod_name, action: r.action, note: r.note, at: r.at }))
 }
 
 export function gameById(id: string): GameRow | null {

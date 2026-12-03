@@ -38,6 +38,16 @@ export interface RoomHost {
   ended(room: GameRoom): void
   /** Start the rematch, or null when one of the players is already in another game. */
   rematch(room: GameRoom): GameRoom | null
+  /** True when chat from one person must not reach another (a block between them). */
+  chatHidden(fromId: string, toId: string): boolean
+  /** True when this player's games no longer move their opponents' ratings (a fair-play mark). */
+  isMarked(userId: string): boolean
+}
+
+/** A chat line and who wrote it (the id stays on the server). */
+interface RoomChat {
+  userId: string
+  line: ChatLine
 }
 
 /** Each side has this long to make their first move before the game is aborted. */
@@ -92,6 +102,10 @@ export class GameRoom {
   /** Waiting challenges: who made it and the side they asked for. */
   creator: PlayerInfo | null = null
   colorChoice: ColorChoice = 'random'
+  /** A challenge sent to one player: only they may accept it. */
+  target: Identity | null = null
+  /** The target said no; the room is ended. */
+  declined = false
   white: PlayerInfo | null = null
   black: PlayerInfo | null = null
   chess = new Chess()
@@ -109,7 +123,7 @@ export class GameRoom {
   rematchId: string | null = null
   result: GameResultInfo | null = null
   goneSince: Record<Side, number | null> = { w: null, b: null }
-  chat: ChatLine[] = []
+  chat: RoomChat[] = []
   watchers = new Set<Conn>()
   createdAt = Date.now()
   endedAt = 0
@@ -147,7 +161,7 @@ export class GameRoom {
     // Games saved before clocks were stored: fill in with each side's latest clock.
     room.times = row.times.length === row.moves.length ? row.times : row.moves.map((_, i) => (i % 2 === 0 ? row.clockW : row.clockB))
     room.clocks = { w: row.clockW, b: row.clockB }
-    room.chat = chatOf(row.id, CHAT_KEEP).map((c) => ({ from: c.name, side: c.side, text: c.text, at: c.at }))
+    room.chat = chatOf(row.id, CHAT_KEEP).map((c) => ({ userId: c.userId, line: { from: c.name, side: c.side, text: c.text, at: c.at } }))
     room.status = 'live'
     room.turnStartedAt = Date.now()
     room.firstMoveDeadline = Date.now() + FIRST_MOVE_MS
@@ -312,14 +326,18 @@ export class GameRoom {
     const wOld = wUser.ratings[speed]
     const bOld = bUser.ratings[speed]
     const score = winner === 'w' ? 1 : winner === 'b' ? 0 : 0.5
-    const wNew = update(wOld, bOld, score)
-    const bNew = update(bOld, wOld, 1 - score)
-    wUser.ratings[speed] = wNew
-    bUser.ratings[speed] = bNew
-    saveRatings(wUser.id, wUser.ratings)
-    saveRatings(bUser.id, bUser.ratings)
-    addRatingHistory(wUser.id, speed, wNew, this.id)
-    addRatingHistory(bUser.id, speed, bNew, this.id)
+    // A player with a fair-play mark cannot move anyone else's rating.
+    const wNew = this.host.isMarked(bUser.id) && !this.host.isMarked(wUser.id) ? wOld : update(wOld, bOld, score)
+    const bNew = this.host.isMarked(wUser.id) && !this.host.isMarked(bUser.id) ? bOld : update(bOld, wOld, 1 - score)
+    for (const [user, g, old] of [
+      [wUser, wNew, wOld],
+      [bUser, bNew, bOld],
+    ] as const) {
+      if (g === old) continue
+      user.ratings[speed] = g
+      saveRatings(user.id, user.ratings)
+      addRatingHistory(user.id, speed, g, this.id)
+    }
     return { w: Math.round(wNew.rating) - Math.round(wOld.rating), b: Math.round(bNew.rating) - Math.round(bOld.rating) }
   }
 
@@ -455,9 +473,9 @@ export class GameRoom {
     const line: ChatLine = { from: this.player(side).name, side, text: clean, at: Date.now() }
     // Kept with the game (aborted games leave nothing behind).
     if (this.result?.reason !== 'aborted') addChat(this.id, { userId: conn.identity.id, name: line.from, side, text: clean, at: line.at })
-    this.chat.push(line)
+    this.chat.push({ userId: conn.identity.id, line })
     if (this.chat.length > CHAT_KEEP) this.chat.shift()
-    for (const c of this.watchers) c.send({ t: 'chat', id: this.id, line })
+    for (const c of this.watchers) if (!this.host.chatHidden(conn.identity.id, c.identity.id)) c.send({ t: 'chat', id: this.id, line })
     return null
   }
 
@@ -474,8 +492,13 @@ export class GameRoom {
     this.watchers.add(conn)
     conn.watching.add(this.id)
     this.presence()
-    conn.send({ t: 'chat.history', id: this.id, lines: this.chat })
+    conn.send({ t: 'chat.history', id: this.id, lines: this.chatFor(conn.identity.id) })
     this.broadcast()
+  }
+
+  /** The chat as this person may see it. */
+  chatFor(viewerId: string): ChatLine[] {
+    return this.chat.filter((c) => !this.host.chatHidden(c.userId, viewerId)).map((c) => c.line)
   }
 
   leave(conn: Conn) {
@@ -514,7 +537,10 @@ export class GameRoom {
       status: this.status,
       tc: this.tc.id,
       rated: this.rated,
-      challenge: this.status === 'waiting' && this.creator ? { by: this.creator, color: this.colorChoice } : undefined,
+      challenge:
+        (this.status === 'waiting' || this.declined) && this.creator
+          ? { by: this.creator, color: this.colorChoice, to: this.target?.name, declined: this.declined || undefined }
+          : undefined,
       white: this.white,
       black: this.black,
       moves: this.moves,

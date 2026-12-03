@@ -69,7 +69,15 @@ export interface UserInfo {
   ratings: Record<Speed, RatingInfo> | null
   /** Your own account only: whether a recovery code is set. */
   recovery?: boolean
+  /** Your own account only. Moderators and admins see the /mod page. */
+  role?: Role
+  /** Your own account only: chat is refused until this time (ms). */
+  mutedUntil?: number | null
+  /** Your own account only: a moderator's warning to acknowledge. */
+  notice?: string | null
 }
+
+export type Role = 'user' | 'mod' | 'admin'
 
 /** Sign-up and password recovery answer with the account and its new recovery code (shown once). */
 export interface WithRecoveryCode {
@@ -134,8 +142,8 @@ export interface GameView {
   status: GameStatus
   tc: string
   rated: boolean
-  /** Waiting challenges only: who made it and which side they asked for. */
-  challenge?: { by: PlayerInfo; color: ColorChoice }
+  /** Waiting challenges only: who made it and which side they asked for; `to` for a challenge sent to one player. */
+  challenge?: { by: PlayerInfo; color: ColorChoice; to?: string; declined?: boolean }
   white: PlayerInfo | null
   black: PlayerInfo | null
   /** Every move so far in long algebraic notation (e2e4, e7e8q). */
@@ -163,6 +171,23 @@ export interface GameView {
   you: Side | null
 }
 
+/** A challenge sent straight to you. `color` is the side the challenger asked for. */
+export interface IncomingChallenge {
+  id: string
+  from: PlayerInfo
+  tc: string
+  rated: boolean
+  color: ColorChoice
+}
+
+/** Someone you follow, as the lobby shows them. */
+export interface FollowEntry {
+  name: string
+  online: boolean
+  /** The live game they are playing, if any. */
+  playing: string | null
+}
+
 export interface ChatLine {
   /** Display name, or "Spectator" lines from people not playing. */
   from: string
@@ -182,7 +207,9 @@ export type ClientMessage =
   | { t: 'seek'; tc: string; rated: boolean }
   | { t: 'seek.cancel' }
   | { t: 'seek.accept'; id: string }
-  | { t: 'challenge'; tc: string; rated: boolean; color: ColorChoice }
+  /** A challenge link, or with `to` a challenge sent straight to one signed-in player who is online. */
+  | { t: 'challenge'; tc: string; rated: boolean; color: ColorChoice; to?: string }
+  | { t: 'challenge.decline'; id: string }
   | { t: 'challenge.accept'; id: string }
   | { t: 'challenge.cancel'; id: string }
   | { t: 'watch'; id: string }
@@ -200,10 +227,14 @@ export type ServerMessage =
   /** A lag probe during a game: answer at once with the same n. */
   | { t: 'lag'; n: number }
   | { t: 'hello'; user: UserInfo }
-  | { t: 'lobby'; seeks: SeekInfo[]; games: LiveGameSummary[]; online: number; playing: number }
+  | { t: 'lobby'; seeks: SeekInfo[]; games: LiveGameSummary[]; online: number; playing: number; following?: FollowEntry[] }
   | { t: 'seeking'; seek: SeekInfo | null }
   | { t: 'start'; id: string; resume?: boolean }
   | { t: 'challenge.created'; id: string }
+  /** Someone challenged you directly. */
+  | { t: 'challenge.incoming'; challenge: IncomingChallenge }
+  /** A challenge sent to you was accepted, cancelled or expired: drop it. */
+  | { t: 'challenge.gone'; id: string }
   | { t: 'game'; game: GameView }
   | { t: 'gone'; id: string }
   | { t: 'chat.history'; id: string; lines: ChatLine[] }
@@ -253,4 +284,105 @@ export interface Profile {
   online: boolean
   /** The live game they are in right now, if any. */
   playing: string | null
+  /** Marked for breaking fair-play rules: ratings are hidden. */
+  marked?: boolean
+  /** The account was closed by a moderator. */
+  closed?: boolean
+  /** Signed-in viewers: whether you have blocked this player. */
+  blocked?: boolean
+  /** Signed-in viewers: whether you follow this player. */
+  following?: boolean
+  followers: number
+  /** Rating after each rated game, per speed (the latest 200; absent when ratings are hidden). */
+  history?: Partial<Record<Speed, RatingPoint[]>>
+}
+
+export interface RatingPoint {
+  rating: number
+  at: number
+}
+
+/* ------------------------------------------------------------- leaderboard */
+
+/** Only settled ratings make the leaderboard (the same line as "provisional"). */
+export const LEADERBOARD_MAX_RD = 110
+export const LEADERBOARD_SIZE = 50
+
+export interface LeaderboardEntry {
+  rank: number
+  name: string
+  rating: number
+  games: number
+  online: boolean
+}
+
+export interface Leaderboard {
+  speed: Speed
+  players: LeaderboardEntry[]
+  /** Signed-in viewers with a settled rating in this speed: where they stand. */
+  you?: { rank: number; rating: number } | null
+}
+
+/* -------------------------------------------------------------- moderation */
+
+export type ReportReason = 'cheating' | 'abuse' | 'sandbagging' | 'other'
+export const REPORT_REASONS: { id: ReportReason; label: string; hint: string }[] = [
+  { id: 'cheating', label: 'Cheating', hint: 'Computer help during a game' },
+  { id: 'abuse', label: 'Abuse', hint: 'Insults, threats or spam in chat' },
+  { id: 'sandbagging', label: 'Sandbagging', hint: 'Losing on purpose, or boosting a friend' },
+  { id: 'other', label: 'Other', hint: 'Anything else: say what happened' },
+]
+export const REPORT_NOTE_MAX = 500
+/** Reports one player may file in 24 hours. */
+export const REPORTS_PER_DAY = 5
+
+export type ModActionId =
+  | 'dismiss'
+  | 'warn'
+  | 'mute-24h'
+  | 'mute-7d'
+  | 'unmute'
+  | 'mark-engine'
+  | 'mark-boost'
+  | 'unmark'
+  | 'ban'
+  | 'unban'
+  | 'make-mod'
+  | 'make-user'
+
+export interface ModReport {
+  id: number
+  reporter: string
+  target: string
+  gameId: string | null
+  reason: ReportReason
+  note: string
+  status: 'open' | 'closed'
+  createdAt: number
+  handledBy: string | null
+  handledAt: number | null
+  outcome: string | null
+}
+
+export interface ModChatLine {
+  from: string
+  text: string
+  at: number
+}
+
+export interface ModUserView {
+  name: string
+  createdAt: number
+  role: Role
+  mark: 'engine' | 'boost' | null
+  mutedUntil: number | null
+  bannedAt: number | null
+  banReason: string | null
+  ratings: Record<Speed, RatingInfo>
+  record: { win: number; loss: number; draw: number }
+  games: GameSummary[]
+  reports: ModReport[]
+  /** Saved chat of every reported game, by game id (kept while a report is open). */
+  chats: Record<string, ModChatLine[]>
+  log: { mod: string; action: string; note: string; at: number }[]
 }

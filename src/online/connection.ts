@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { ClientMessage, LiveGameSummary, SeekInfo, ServerMessage, UserInfo } from './protocol'
+import type { ClientMessage, FollowEntry, IncomingChallenge, LiveGameSummary, SeekInfo, ServerMessage, UserInfo } from './protocol'
 
 /**
  * The one WebSocket to the game server, shared by every online page. It opens
@@ -14,6 +14,8 @@ export interface LobbyData {
   games: LiveGameSummary[]
   online: number
   playing: number
+  /** Signed-in players: the people they follow. */
+  following: FollowEntry[]
 }
 
 export interface OnlineState {
@@ -26,9 +28,11 @@ export interface OnlineState {
   current: string | null
   /** The last error the server sent that was not about one game. */
   error: string | null
+  /** Challenges sent straight to us, waiting for an answer. */
+  incoming: IncomingChallenge[]
 }
 
-let state: OnlineState = { status: 'idle', user: null, seeking: null, lobby: null, current: null, error: null }
+let state: OnlineState = { status: 'idle', user: null, seeking: null, lobby: null, current: null, error: null, incoming: [] }
 const stateListeners = new Set<() => void>()
 const messageListeners = new Set<(m: ServerMessage) => void>()
 
@@ -113,7 +117,13 @@ async function open() {
         set({ seeking: m.seek })
         break
       case 'lobby':
-        set({ lobby: { seeks: m.seeks, games: m.games, online: m.online, playing: m.playing } })
+        set({ lobby: { seeks: m.seeks, games: m.games, online: m.online, playing: m.playing, following: m.following ?? [] } })
+        break
+      case 'challenge.incoming':
+        set({ incoming: [...state.incoming.filter((c) => c.id !== m.challenge.id), m.challenge] })
+        break
+      case 'challenge.gone':
+        set({ incoming: state.incoming.filter((c) => c.id !== m.id) })
         break
       case 'start':
         set({ current: m.id, seeking: null })
@@ -132,7 +142,8 @@ async function open() {
     ws = null
     if (pingTimer) clearInterval(pingTimer)
     pingTimer = null
-    set({ seeking: null })
+    // The server resends any challenges still waiting when we reconnect.
+    set({ seeking: null, incoming: [] })
     scheduleRetry()
   }
 }
@@ -160,6 +171,11 @@ export function loadMe() {
       if (user && !state.user) set({ user })
     })
     .catch(() => {})
+}
+
+/** After an HTTP call that changed the account (a warning read), update it without reconnecting. */
+export function setOnlineUser(user: UserInfo) {
+  set({ user })
 }
 
 export function connect() {

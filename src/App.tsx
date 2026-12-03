@@ -10,6 +10,7 @@ import { OpeningLessonPage, OpeningsIndex } from './pages/learn/Openings'
 import { Middlegame } from './pages/learn/Middlegame'
 import { EndgameDrillPage, EndgamesIndex } from './pages/learn/Endgames'
 import { LessonPage, LessonsIndex } from './pages/learn/Lessons'
+import { ReviewPage } from './pages/learn/Review'
 import { Roadmap } from './pages/learn/Roadmap'
 import { Arcade } from './pages/learn/Arcade'
 import { BadgesPage } from './pages/learn/Badges'
@@ -21,6 +22,8 @@ import { OnlineGame } from './pages/online/OnlineGame'
 import { Login } from './pages/online/Login'
 import { Profile } from './pages/online/Profile'
 import { Account } from './pages/online/Account'
+import { Mod } from './pages/online/Mod'
+import { Leaderboard } from './pages/online/Leaderboard'
 import { OnlineEvents } from './online/OnlineEvents'
 
 function TitleAndScroll() {
@@ -37,6 +40,10 @@ function TitleAndScroll() {
               ? 'Sign in'
               : pathname === '/account'
                 ? 'Your account'
+              : pathname === '/mod'
+                ? 'Moderation'
+              : pathname === '/leaderboard'
+                ? 'Leaderboard'
               : pathname.startsWith('/u/')
                 ? decodeURIComponent(pathname.slice(3))
                 : pathname.startsWith('/games')
@@ -59,6 +66,8 @@ function TitleAndScroll() {
                       ? 'Roadmap'
                       : pathname.startsWith('/learn/lessons')
                         ? 'Lessons'
+                        : pathname.startsWith('/learn/review')
+                        ? 'Review'
                         : pathname.startsWith('/settings')
                       ? 'Settings'
                       : pathname.startsWith('/learn')
@@ -91,6 +100,8 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/u/:name" element={<Profile />} />
         <Route path="/account" element={<Account />} />
+        <Route path="/mod" element={<Mod />} />
+        <Route path="/leaderboard" element={<Leaderboard />} />
         <Route path="/games" element={<Games />} />
         <Route path="/games/:username" element={<Games />} />
         <Route path="/analysis" element={<Analysis />} />
@@ -100,6 +111,7 @@ export default function App() {
         <Route path="/learn/roadmap" element={<Roadmap />} />
         <Route path="/learn/lessons" element={<LessonsIndex />} />
         <Route path="/learn/lessons/:id" element={<LessonPage />} />
+        <Route path="/learn/review" element={<ReviewPage />} />
         <Route path="/learn/puzzles" element={<Puzzles />} />
         <Route path="/learn/arcade" element={<Arcade />} />
         <Route path="/learn/badges" element={<BadgesPage />} />

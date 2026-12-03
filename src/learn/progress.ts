@@ -18,10 +18,12 @@ export interface Progress {
   endgames: string[]
   /** Step lesson ids completed. */
   lessons: string[]
+  /** Best stars per lesson step: lesson id → step key (`PlanStep.key`) → 0..3. */
+  lessonStars: Record<string, Record<string, number>>
 }
 
 const KEY = 'oukplay.learn.v1'
-const DEFAULT: Progress = { puzzleRating: 1200, solved: [], attempted: 0, streak: 0, bestStreak: 0, openings: {}, endgames: [], lessons: [] }
+const DEFAULT: Progress = { puzzleRating: 1200, solved: [], attempted: 0, streak: 0, bestStreak: 0, openings: {}, endgames: [], lessons: [], lessonStars: {} }
 
 let current: Progress = read()
 const listeners = new Set<() => void>()

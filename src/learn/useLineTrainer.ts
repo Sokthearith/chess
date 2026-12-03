@@ -21,6 +21,12 @@ export interface LineTrainerOptions {
   acceptLast?: string[]
   /** Pause before the other side's reply. */
   replyDelay?: number
+  /**
+   * Leave a wrong move on the board instead of refusing it (the move still
+   * counts as a mistake and the line does not advance). The page shows it as
+   * a detour and takes it back itself (DESIGN.md §18).
+   */
+  keepWrong?: boolean
 }
 
 /**
@@ -28,11 +34,11 @@ export interface LineTrainerOptions {
  * side's moves are played for them. A wrong move is refused (the piece goes
  * back) and counted.
  */
-export function useLineTrainer({ key, startFen, moves, user, acceptAnyMate = false, acceptLast, replyDelay = 520 }: LineTrainerOptions) {
+export function useLineTrainer({ key, startFen, moves, user, acceptAnyMate = false, acceptLast, replyDelay = 520, keepWrong = false }: LineTrainerOptions) {
   const [played, setPlayed] = useState<PgnMove[]>([])
   const [status, setStatus] = useState<TrainerStatus>('playing')
   const [mistakes, setMistakes] = useState(0)
-  const [wrong, setWrong] = useState<{ square: Square; n: number; fenAfter: string } | null>(null)
+  const [wrong, setWrong] = useState<{ square: Square; n: number; fenAfter: string; move: PgnMove } | null>(null)
   const [selected, setSelected] = useState<Square | null>(null)
   const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square } | null>(null)
   const [hinted, setHinted] = useState(false)
@@ -109,18 +115,18 @@ export function useLineTrainer({ key, startFen, moves, user, acceptAnyMate = fal
       const ok = m.lan === expected || (isLast && !!acceptLast?.includes(m.lan)) || (acceptAnyMate && isLast && resultOf(m.fenAfter)?.status === 'checkmate')
       if (!ok) {
         setMistakes((n) => n + 1)
-        setWrong({ square: intent.to, n: Date.now(), fenAfter: m.fenAfter })
+        setWrong({ square: intent.to, n: Date.now(), fenAfter: m.fenAfter, move: m })
         setSelected(null)
         setPendingPromotion(null)
         play('mistake')
-        return false
+        return keepWrong
       }
       play(moveSound(m.san))
       setWrong(null)
       push(m)
       return true
     },
-    [status, finished, turn, user, fen, moves, index, acceptAnyMate, acceptLast, push],
+    [status, finished, turn, user, fen, moves, index, acceptAnyMate, acceptLast, push, keepWrong],
   )
 
   const targets = useMemo(() => (selected && status === 'playing' ? legalTargets(fen, selected) : []), [selected, fen, status])

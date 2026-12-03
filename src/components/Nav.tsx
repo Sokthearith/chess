@@ -41,6 +41,11 @@ function AccountLink() {
           Your game
         </NavLink>
       ) : null}
+      {user?.role === 'mod' || user?.role === 'admin' ? (
+        <NavLink to="/mod" className="nav__link nav__account">
+          Mod
+        </NavLink>
+      ) : null}
       {user && !user.guest ? (
         <NavLink to={`/u/${user.name}`} className="nav__link nav__account">
           {user.name}

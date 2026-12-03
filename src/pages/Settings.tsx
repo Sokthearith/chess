@@ -7,6 +7,7 @@ import { BoardOptions, ThemeGrid } from '../components/ThemePicker'
 import { DEFAULT_CONFIG, TIME_CONTROLS, readConfig, saveConfig, type PlayConfig } from '../game/playConfig'
 import { LEVELS } from '../game/useComputer'
 import { resetProgress, useProgress } from '../learn/progress'
+import { clearReview, useReview } from '../learn/review'
 import { clearSaved, useSavedGames } from '../library/saved'
 import { DEFAULT_SETTINGS, updateSettings, useSettings } from '../settings/useSettings'
 import { play } from '../sound/sounds'
@@ -77,6 +78,7 @@ export function Settings() {
     }
   })
   const [p] = useProgress()
+  const review = useReview()
   const saved = useSavedGames()
   const recent = useRecentGames()
   const [username, setUsername] = useState(() => {
@@ -246,10 +248,18 @@ export function Settings() {
               <span>
                 <span className="check__label">Learning progress</span>
                 <span className="check__sub">
-                  Puzzle rating {p.puzzleRating}, {p.solved.length} puzzles solved, {p.lessons.length} lessons, {Object.keys(p.openings).length} openings, {p.endgames.length} endgames
+                  Puzzle rating {p.puzzleRating}, {p.solved.length} puzzles solved, {p.lessons.length} lessons, {review.length} review cards, {Object.keys(p.openings).length} openings, {p.endgames.length} endgames
                 </span>
               </span>
-              <ConfirmButton label="Reset" confirm="Reset progress?" done="Reset" onConfirm={resetProgress} />
+              <ConfirmButton
+                label="Reset"
+                confirm="Reset progress?"
+                done="Reset"
+                onConfirm={() => {
+                  resetProgress()
+                  clearReview()
+                }}
+              />
             </li>
             <li className="data-row">
               <span>

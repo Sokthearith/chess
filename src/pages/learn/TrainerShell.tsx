@@ -27,6 +27,8 @@ interface Props {
   boardLabel: string
   side: ReactNode
   below?: ReactNode
+  /** Drawn over the board, such as a celebration. */
+  overlay?: ReactNode
 }
 
 /** The play frame, shared by every trainer: board left, a column of instructions and controls right. */
@@ -60,6 +62,7 @@ export function TrainerShell(p: Props) {
                 mated={p.mated}
                 label={p.boardLabel}
               />
+              {p.overlay}
             </div>
           </div>
           <aside className="play__side trainer" aria-label="Lesson">

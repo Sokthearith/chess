@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Piece } from '../../board/Piece'
 import { Footer } from '../../components/Footer'
@@ -5,6 +6,7 @@ import { Nav } from '../../components/Nav'
 import type { PieceType } from '../../game/types'
 import { ENDGAMES } from '../../learn/endgames'
 import { LESSONS } from '../../learn/lessons'
+import { ReviewRow } from './Lessons'
 import { MOTIFS, MOTIF_GROUPS } from '../../learn/motifs'
 import { OPENINGS, OPENING_GROUPS } from '../../learn/openings'
 import { useProgress } from '../../learn/progress'
@@ -95,7 +97,7 @@ export function LearnHub() {
       piece: 'r',
       kicker: 'Start here',
       title: 'Lessons',
-      body: `${LESSONS.length} guided lessons, one idea at a time: how the pieces move, special moves, piece values, opening principles, the blunder check, mating patterns, the opposition, classic sacrifices.`,
+      body: `${LESSONS.length} lessons, one idea each, learned by playing it: watch it, try it with help, solve it alone, drill it on real games. From how the pieces move to pins, discovered attacks and classic sacrifices.`,
       stat: `Done — ${p.lessons.length} of ${LESSONS.length}`,
       meter: [p.lessons.length, LESSONS.length],
       cta: 'Open lessons',
@@ -161,8 +163,6 @@ export function LearnHub() {
           <p className="lead">Follow the roadmap from your first move to the endings masters play, or go straight to a trainer. Earn XP, keep your streak, climb from Pawn to King. Progress stays in this browser.</p>
         </header>
 
-        <PlayerBand />
-
         <section className="roadcard on-ink" aria-labelledby="rc-title">
           <div className="roadcard__text">
             <p className="mono mono--sm mono--mute">
@@ -207,6 +207,11 @@ export function LearnHub() {
           </ol>
         </section>
 
+        <ReviewRow />
+
+        <PlayerBand />
+
+
         <ArcadeBand />
 
         <section className="hubsec" aria-labelledby="hub-daily">
@@ -248,6 +253,8 @@ function PlayerBand() {
   const todayXp = g.days[today] ?? 0
   const streak = streakOf(g)
   const quests = questsFor(today, g.goal)
+  // The goal picker folds to one line; it opens on "change" and closes on a choice.
+  const [pickingGoal, setPickingGoal] = useState(false)
   const claimed = new Set(g.claimed[today] ?? [])
   const week = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6))
   const dayName = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: 'narrow' })
@@ -308,15 +315,33 @@ function PlayerBand() {
             </p>
           </div>
         </div>
-        <fieldset className="goalpick">
-          <legend className="mono mono--sm">Daily goal</legend>
-          {GOALS.map((x) => (
-            <label key={x.xp} className={`goalpick__opt${g.goal === x.xp ? ' goalpick__opt--on' : ''}`}>
-              <input type="radio" name="goal" className="visually-hidden" checked={g.goal === x.xp} onChange={() => setGoal(x.xp)} />
-              {x.name} <span className="mono--mute">{x.xp}</span>
-            </label>
-          ))}
-        </fieldset>
+        {pickingGoal ? (
+          <fieldset className="goalpick">
+            <legend className="mono mono--sm">Daily goal</legend>
+            {GOALS.map((x) => (
+              <label key={x.xp} className={`goalpick__opt${g.goal === x.xp ? ' goalpick__opt--on' : ''}`}>
+                <input
+                  type="radio"
+                  name="goal"
+                  className="visually-hidden"
+                  checked={g.goal === x.xp}
+                  onChange={() => {
+                    setGoal(x.xp)
+                    setPickingGoal(false)
+                  }}
+                />
+                {x.name} <span className="mono--mute">{x.xp}</span>
+              </label>
+            ))}
+          </fieldset>
+        ) : (
+          <p className="mono mono--sm">
+            Goal — {GOALS.find((x) => x.xp === g.goal)?.name ?? 'Custom'}, {g.goal} XP a day ·{' '}
+            <button type="button" className="link-button" onClick={() => setPickingGoal(true)}>
+              change
+            </button>
+          </p>
+        )}
       </article>
 
       <article className="pcard pcard--quests" aria-labelledby="q-head">

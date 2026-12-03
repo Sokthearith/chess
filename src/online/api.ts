@@ -1,5 +1,5 @@
-import { reconnect } from './connection'
-import type { Profile, UserInfo, WithRecoveryCode } from './protocol'
+import { reconnect, setOnlineUser } from './connection'
+import type { Leaderboard, ModActionId, ModReport, ModUserView, Profile, ReportReason, Speed, UserInfo, WithRecoveryCode } from './protocol'
 
 /** The account and profile endpoints. Every call is same-origin with the session cookie. */
 
@@ -59,4 +59,40 @@ export async function logout(): Promise<void> {
 
 export function profile(username: string): Promise<Profile> {
   return call<Profile>(`/api/users/${encodeURIComponent(username)}`)
+}
+
+/** Block or unblock a player: no pairing, challenges or chat between you. */
+export async function block(name: string, on: boolean): Promise<boolean> {
+  const out = await call<{ blocked: boolean }>('/api/block', { name, on })
+  return out.blocked
+}
+
+export async function report(name: string, reason: ReportReason, note: string, gameId?: string): Promise<void> {
+  await call('/api/report', { name, reason, note, gameId })
+}
+
+/** Mark a moderator's warning as read. */
+export async function ackNotice(): Promise<void> {
+  setOnlineUser(await call<UserInfo>('/api/notice', {}))
+}
+
+export function modReports(): Promise<ModReport[]> {
+  return call<ModReport[]>('/api/mod/reports')
+}
+
+export function modUser(name: string): Promise<ModUserView> {
+  return call<ModUserView>(`/api/mod/user/${encodeURIComponent(name)}`)
+}
+
+export function modAction(name: string, action: ModActionId, note: string, reportId?: number): Promise<ModUserView> {
+  return call<ModUserView>('/api/mod/action', { name, action, note, reportId })
+}
+
+/** Follow or unfollow a player. Returns the new state and their follower count. */
+export function follow(name: string, on: boolean): Promise<{ following: boolean; followers: number }> {
+  return call('/api/follow', { name, on })
+}
+
+export function leaderboard(speed: Speed): Promise<Leaderboard> {
+  return call<Leaderboard>(`/api/leaderboard?speed=${speed}`)
 }

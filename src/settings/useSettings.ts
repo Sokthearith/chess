@@ -19,10 +19,12 @@ export interface Settings {
   lastMove: boolean
   /** Sound volume, 0 to 1. */
   volume: number
+  /** Puzzles: go on to the next puzzle by itself after a clean solve. */
+  autoNext: boolean
 }
 
 const KEY = 'oukplay.settings.v1'
-export const DEFAULT_SETTINGS: Settings = { coords: true, hints: true, autoQueen: false, premoves: true, animation: true, lastMove: true, volume: 0.8 }
+export const DEFAULT_SETTINGS: Settings = { coords: true, hints: true, autoQueen: false, premoves: true, animation: true, lastMove: true, volume: 0.8, autoNext: false }
 const DEFAULT = DEFAULT_SETTINGS
 const listeners = new Set<() => void>()
 

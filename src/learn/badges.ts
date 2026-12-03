@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import type { PieceType } from '../game/types'
 import { ENDGAMES } from './endgames'
-import { award, levelOf, markBadge, streakOf, useGame, type GameState } from './game'
+import { award, getGame, levelOf, markBadge, streakOf, useGame, type GameState } from './game'
 import { LESSONS } from './lessons'
 import { MOTIFS } from './motifs'
 import { useProgress, type Progress } from './progress'
@@ -16,7 +16,7 @@ import { toast } from './toasts'
  */
 export interface Badge {
   id: string
-  group: 'Puzzles' | 'Arcade' | 'Habit' | 'Study' | 'Roadmap' | 'Rank'
+  group: 'Puzzles' | 'Arcade' | 'Play' | 'Habit' | 'Study' | 'Roadmap' | 'Rank'
   title: string
   desc: string
   piece: PieceType
@@ -64,6 +64,13 @@ export const BADGES: Badge[] = [
   { id: 'rush-30', group: 'Arcade', title: 'Lightning', desc: 'Score 30 in Puzzle Rush.', piece: 'q', value: (c) => c.g.best.rushBest ?? 0, target: 30 },
   { id: 'streak-10', group: 'Arcade', title: 'Unbroken', desc: 'Reach 10 in Puzzle Streak.', piece: 'b', value: (c) => c.g.best.streakBest ?? 0, target: 10 },
   { id: 'streak-25', group: 'Arcade', title: 'Iron nerves', desc: 'Reach 25 in Puzzle Streak.', piece: 'r', value: (c) => c.g.best.streakBest ?? 0, target: 25 },
+
+  { id: 'beat-1', group: 'Play', title: 'First win', desc: 'Beat the computer at level 1 without help.', piece: 'p', value: (c) => c.g.totals['beat:1'] ?? 0, target: 1 },
+  { id: 'beat-3', group: 'Play', title: 'Learner beaten', desc: 'Beat the computer at level 3 without help.', piece: 'n', value: (c) => c.g.totals['beat:3'] ?? 0, target: 1 },
+  { id: 'beat-5', group: 'Play', title: 'Club killer', desc: 'Beat the computer at level 5 without help.', piece: 'b', value: (c) => c.g.totals['beat:5'] ?? 0, target: 1 },
+  { id: 'beat-7', group: 'Play', title: 'Master slayer', desc: 'Beat the computer at level 7 without help.', piece: 'r', value: (c) => c.g.totals['beat:7'] ?? 0, target: 1 },
+  { id: 'beat-8', group: 'Play', title: 'Fish fryer', desc: 'Beat full-strength Stockfish at level 8 without help.', piece: 'q', value: (c) => c.g.totals['beat:8'] ?? 0, target: 1 },
+  { id: 'hat-trick', group: 'Play', title: 'Hat trick', desc: 'Win three games in a row against the computer without help.', piece: 'k', value: (c) => c.g.best.winStreak ?? 0, target: 3 },
 
   { id: 'days-3', group: 'Habit', title: 'Warming up', desc: 'Meet your daily goal 3 days in a row.', piece: 'p', value: (c) => Math.max(c.g.best.dayStreak ?? 0, streakOf(c.g)), target: 3 },
   { id: 'days-7', group: 'Habit', title: 'A week of chess', desc: 'Meet your daily goal 7 days in a row.', piece: 'r', value: (c) => Math.max(c.g.best.dayStreak ?? 0, streakOf(c.g)), target: 7 },
@@ -133,4 +140,16 @@ export function useBadgeWatcher() {
     const bonus = newly.reduce((n, v) => n + (v.badge.bonus ?? 0), 0)
     if (bonus) award({ xp: bonus, label: 'Roadmap stage complete' })
   }, [sig]) // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/**
+ * Play badges read only game counters, so a game can settle them on the spot
+ * (the Play page has no badge watcher, and should not load the puzzle set).
+ */
+export function settlePlayBadges() {
+  const c = { g: getGame() } as Ctx
+  for (const b of BADGES) {
+    if (b.group !== 'Play' || b.value(c) < b.target || !markBadge(b.id)) continue
+    toast({ kind: 'badge', title: `Badge — ${b.title}`, sub: b.desc })
+  }
 }

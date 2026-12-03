@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import WebSocket from 'ws'
-import type { ClientMessage, GameView, Profile, ServerMessage, UserInfo } from '../src/online/protocol.ts'
+import type { ClientMessage, FollowEntry, GameView, IncomingChallenge, Leaderboard, Profile, ServerMessage, UserInfo } from '../src/online/protocol.ts'
 
 const PORT = 20000 + Math.floor(Math.random() * 20000)
 const BASE = `http://127.0.0.1:${PORT}`
@@ -23,7 +23,7 @@ let failures = 0
 
 function startServer(dir = dataDir): Promise<void> {
   server = spawn(process.execPath, ['server/index.ts'], {
-    env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', DATA_DIR: dir, NODE_ENV: 'test', AUTH_BURST: '100' },
+    env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', DATA_DIR: dir, NODE_ENV: 'test', AUTH_BURST: '100', ADMIN_USERS: 'boss_test' },
     stdio: ['ignore', 'pipe', 'inherit'],
   })
   return new Promise((res, rej) => {
@@ -175,7 +175,7 @@ async function main() {
   await stopServer()
   const migrated = new DatabaseSync(join(oldDir, 'oukplay.db'), { readOnly: true })
   const version = migrated.prepare(`SELECT value FROM meta WHERE key = 'schema_version'`).get() as { value: string } | undefined
-  check(Number(version?.value) >= 3, `the schema version is recorded (${version?.value})`)
+  check(Number(version?.value) >= 5, `the schema version is recorded (${version?.value})`)
   migrated.close()
   const backups = existsSync(join(oldDir, 'backups')) ? readdirSync(join(oldDir, 'backups')) : []
   check(backups.some((f) => f.startsWith('pre-v2-')), 'a backup is taken before migrating')
@@ -378,7 +378,245 @@ async function main() {
   l1.close()
   l2.close()
 
+  await moderation()
+  await social()
+
   await stopServer()
+}
+
+/** An account, signed in and connected. */
+async function account(name: string): Promise<Client> {
+  const c = new Client()
+  const r = await c.http('/api/register', { method: 'POST', body: { username: name, password: 'long enough pw' } })
+  if (r.status !== 201) throw new Error(`could not register ${name}: ${JSON.stringify(r.body)}`)
+  await c.connect()
+  return c
+}
+
+/** Nothing arrives that matches within `ms`. */
+async function silent(c: Client, pred: (m: ServerMessage) => boolean, ms = 2500): Promise<boolean> {
+  try {
+    await c.next(pred, ms)
+    return false
+  } catch {
+    return true
+  }
+}
+
+async function moderation() {
+  console.log('blocks, reports and moderation')
+  // The admin comes from ADMIN_USERS, applied at boot: sign up, then restart.
+  const signup = new Client()
+  await signup.http('/api/register', { method: 'POST', body: { username: 'boss_test', password: 'long enough pw' } })
+  await stopServer()
+  await startServer()
+  const boss = new Client()
+  await boss.http('/api/login', { method: 'POST', body: { username: 'boss_test', password: 'long enough pw' } })
+  await boss.connect()
+  const me = (await boss.http('/api/me')).body as unknown as UserInfo
+  check(me.role === 'admin', 'ADMIN_USERS makes an admin at boot')
+
+  const dan = await account('dan_test')
+  const eve = await account('eve_test')
+  const fay = await account('fay_test')
+
+  // Blocks: never paired, seeks hidden, no challenges, no chat.
+  check((await dan.http('/api/block', { method: 'POST', body: { name: 'eve_test', on: true } })).status === 200, 'block a player')
+  const prof = (await dan.http('/api/users/eve_test')).body as unknown as Profile
+  check(prof.blocked === true, 'the profile shows the block')
+  dan.send({ t: 'seek', tc: '10+5', rated: false })
+  eve.send({ t: 'seek', tc: '10+5', rated: false })
+  check(await silent(dan, (m) => m.t === 'start', 3000), 'blocked players are never paired')
+  eve.send({ t: 'lobby.sub' })
+  const lob = await eve.next<{ t: 'lobby'; seeks: { by: { name: string } }[] }>((m) => m.t === 'lobby')
+  check(!lob.seeks.some((x) => x.by.name === 'dan_test'), 'the blocker’s seeks are hidden from the blocked player')
+  eve.send({ t: 'lobby.unsub' })
+  dan.send({ t: 'seek.cancel' })
+  eve.send({ t: 'seek.cancel' })
+  dan.send({ t: 'challenge', tc: '10+5', rated: false, color: 'w' })
+  const ch = await dan.next<{ t: 'challenge.created'; id: string }>((m) => m.t === 'challenge.created')
+  eve.send({ t: 'challenge.accept', id: ch.id })
+  const chErr = await eve.next<{ t: 'error'; message: string }>((m) => m.t === 'error')
+  check(/cannot play/i.test(chErr.message), 'a blocked player cannot accept a challenge link')
+  dan.send({ t: 'challenge.cancel', id: ch.id })
+  await dan.http('/api/block', { method: 'POST', body: { name: 'eve_test', on: false } })
+  const de = await pairedGame(dan, eve, '10+5', false)
+  check(de.sameId, 'after unblocking they can be paired')
+  await dan.http('/api/block', { method: 'POST', body: { name: 'eve_test', on: true } })
+  de.white.send({ t: 'chat', id: de.id, text: 'hello?' })
+  check(await silent(de.black, (m) => m.t === 'chat'), 'chat between blocked players is not delivered')
+
+  // The chat filter masks slurs, and three in a day mute the writer.
+  await dan.http('/api/block', { method: 'POST', body: { name: 'eve_test', on: false } })
+  de.white.send({ t: 'chat', id: de.id, text: 'you retard' })
+  const masked = await de.black.next<{ t: 'chat'; line: { text: string } }>((m) => m.t === 'chat')
+  check(masked.line.text === 'you r*****', `filtered words are masked (${masked.line.text})`)
+  de.white.send({ t: 'chat', id: de.id, text: 'retard retard' })
+  await de.black.next((m) => m.t === 'chat')
+  de.white.send({ t: 'chat', id: de.id, text: 'gg' })
+  const mutedErr = await de.white.next<{ t: 'error'; message: string }>((m) => m.t === 'error')
+  check(/muted/i.test(mutedErr.message), 'three filtered words mute the writer')
+  const offender = de.white === dan ? 'dan_test' : 'eve_test'
+  const victim = de.white === dan ? eve : dan
+  await play(de.id, de.white, de.black, ['e2e4', 'e7e5'])
+  de.white.send({ t: 'resign', id: de.id })
+  await de.black.game(de.id, (g) => g.status === 'ended')
+
+  // Reports: accounts only, a reason, one open report per pair, five a day.
+  const guest = new Client()
+  await guest.connect()
+  check((await guest.http('/api/report', { method: 'POST', body: { name: offender, reason: 'abuse' } })).status === 401, 'guests cannot report')
+  check((await victim.http('/api/report', { method: 'POST', body: { name: offender, reason: 'nonsense' } })).status === 400, 'a report needs a known reason')
+  check((await victim.http('/api/report', { method: 'POST', body: { name: offender, reason: 'abuse', gameId: 'NoSuchGame' } })).status === 400, 'a report’s game must be one of theirs')
+  const rep = await victim.http('/api/report', { method: 'POST', body: { name: offender, reason: 'abuse', note: 'slurs in chat', gameId: de.id } })
+  check(rep.status === 201, 'report a player for a game')
+  check((await victim.http('/api/report', { method: 'POST', body: { name: offender, reason: 'abuse' } })).status === 409, 'one open report per player')
+  for (const n of ['g1_test', 'g2_test', 'g3_test', 'g4_test', 'g5_test']) await fay.http('/api/register', { method: 'POST', body: { username: n, password: 'long enough pw' } }).then(() => 0)
+  // fay's cookie now belongs to the last account made; sign back in as fay.
+  await fay.http('/api/login', { method: 'POST', body: { username: 'fay_test', password: 'long enough pw' } })
+  let last = 0
+  for (const n of ['g1_test', 'g2_test', 'g3_test', 'g4_test', 'g5_test', 'dan_test']) last = (await fay.http('/api/report', { method: 'POST', body: { name: n, reason: 'cheating' } })).status
+  check(last === 429, 'at most five reports a day')
+
+  // The mod page: only for moderators.
+  check((await victim.http('/api/mod/reports')).status === 403, 'players cannot open the mod page')
+  const open = (await boss.http('/api/mod/reports')).body as unknown as { id: number; target: string; gameId: string | null }[]
+  const theReport = open.find((r) => r.target === offender && r.gameId === de.id)
+  check(!!theReport, 'the admin sees the open report')
+  const view = (await boss.http(`/api/mod/user/${offender}`)).body as unknown as { chats: Record<string, { text: string }[]>; mutedUntil: number | null; log: { action: string }[] }
+  check(view.chats[de.id]?.some((l) => l.text.includes('r*****')), 'the report shows the game’s saved chat')
+  check(!!view.mutedUntil && view.log.some((l) => l.action === 'mute-24h'), 'the automatic mute is in the mod log')
+
+  // Make fay a moderator, then she acts.
+  check((await boss.http('/api/mod/action', { method: 'POST', body: { name: 'fay_test', action: 'make-mod' } })).status === 200, 'the admin makes a moderator')
+  check((await fay.http('/api/mod/action', { method: 'POST', body: { name: 'boss_test', action: 'ban' } })).status === 400, 'a moderator cannot act on an admin')
+  const warned = await fay.http('/api/mod/action', { method: 'POST', body: { name: offender, action: 'warn', note: 'Keep chat friendly.', reportId: theReport?.id } })
+  check(warned.status === 200, 'a moderator warns the player')
+  const hello = await (offender === 'dan_test' ? dan : eve).next<{ t: 'hello'; user: UserInfo }>((m) => m.t === 'hello' && !!m.user.notice)
+  check(hello.user.notice === 'Keep chat friendly.', 'the warning reaches the player at once')
+  const stillOpen = (await fay.http('/api/mod/reports')).body as unknown as { id: number }[]
+  check(!stillOpen.some((r) => r.id === theReport?.id), 'acting on a report closes it')
+
+  // A fair-play mark: separate pool, opponents' ratings untouched.
+  const gil = await account('gil_test')
+  const hal = await account('hal_test')
+  await fay.http('/api/mod/action', { method: 'POST', body: { name: 'gil_test', action: 'mark-engine' } })
+  const marked = (await hal.http('/api/users/gil_test')).body as unknown as Profile
+  check(marked.marked === true, 'a marked player’s profile says so')
+  gil.send({ t: 'seek', tc: '15+10', rated: true })
+  hal.send({ t: 'seek', tc: '15+10', rated: true })
+  check(await silent(gil, (m) => m.t === 'start', 3000), 'marked players are not paired with others')
+  gil.send({ t: 'seek.cancel' })
+  hal.send({ t: 'seek.cancel' })
+  gil.send({ t: 'challenge', tc: '15+10', rated: true, color: 'w' })
+  const gch = await gil.next<{ t: 'challenge.created'; id: string }>((m) => m.t === 'challenge.created')
+  gil.send({ t: 'watch', id: gch.id })
+  hal.send({ t: 'challenge.accept', id: gch.id })
+  await hal.next((m) => m.t === 'start')
+  hal.send({ t: 'watch', id: gch.id })
+  await play(gch.id, gil, hal, ['f2f3', 'e7e5', 'g2g4', 'd8h4'])
+  const gend = await gil.game(gch.id, (g) => g.status === 'ended')
+  check(gend.result?.ratingDiff?.b === 0 && (gend.result?.ratingDiff?.w ?? 0) < 0, 'beating a marked player leaves your rating alone')
+
+  // A ban: the tabs close, the session ends, signing in is refused.
+  const hadSocket = new Promise<number>((res) => gil.ws!.once('close', (code) => res(code)))
+  check((await fay.http('/api/mod/action', { method: 'POST', body: { name: 'gil_test', action: 'ban', note: 'engine use' } })).status === 200, 'a moderator bans a player')
+  check((await hadSocket) === 4001, 'the banned player’s tabs are closed')
+  check(((await gil.http('/api/me')).body as unknown as UserInfo).guest === true, 'their session has ended')
+  check((await gil.http('/api/login', { method: 'POST', body: { username: 'gil_test', password: 'long enough pw' } })).status === 403, 'a banned player cannot sign in')
+  const closed = (await hal.http('/api/users/gil_test')).body as unknown as Profile
+  check(closed.closed === true && closed.games.length === 0, 'a closed account’s profile says so')
+
+  for (const c of [boss, dan, eve, fay, gil, hal, guest]) c.close()
+}
+
+async function social() {
+  console.log('follows, leaderboard, rating graph and direct challenges')
+  const ivy = await account('ivy_test')
+  const jon = await account('jon_test')
+  const kim = await account('kim_test')
+
+  // Rating history: alice played rated games earlier.
+  const alice = (await ivy.http('/api/users/alice_test')).body as unknown as Profile
+  check(Object.values(alice.history ?? {}).some((pts) => pts.length > 0), 'a profile carries the rating history for the graph')
+
+  // Follows.
+  const f = await jon.http('/api/follow', { method: 'POST', body: { name: 'ivy_test', on: true } })
+  check(f.status === 200 && f.body.followers === 1, 'follow a player')
+  check((await jon.http('/api/follow', { method: 'POST', body: { name: 'jon_test' } })).status === 400, 'you cannot follow yourself')
+  const ivyProf = (await jon.http('/api/users/ivy_test')).body as unknown as Profile
+  check(ivyProf.following === true && ivyProf.followers === 1, 'the profile shows the follow and the count')
+  jon.send({ t: 'lobby.sub' })
+  const lob = await jon.next<{ t: 'lobby'; following?: FollowEntry[] }>((m) => m.t === 'lobby')
+  check(lob.following?.some((x) => x.name === 'ivy_test' && x.online), 'the lobby lists who you follow, online')
+  jon.send({ t: 'lobby.unsub' })
+  const list = (await jon.http('/api/following')).body as unknown as FollowEntry[]
+  check(Array.isArray(list) && list.length === 1, 'the following list')
+
+  // Leaderboard: only settled ratings, never closed or marked accounts.
+  const db = new DatabaseSync(join(dataDir, 'oukplay.db'))
+  db.exec('PRAGMA busy_timeout = 3000')
+  const settle = (name: string, rating: number, rd: number) =>
+    db.prepare(`UPDATE users SET ratings = json_set(ratings, '$.blitz.rating', ?, '$.blitz.rd', ?, '$.blitz.games', 30) WHERE username = ?`).run(rating, rd, name)
+  settle('ivy_test', 1800, 60)
+  settle('kim_test', 1700, 80)
+  settle('jon_test', 2600, 200)
+  settle('gil_test', 2500, 50) // closed earlier
+  db.close()
+  const board = (await kim.http('/api/leaderboard?speed=blitz')).body as unknown as Leaderboard
+  const names = board.players.map((p) => p.name)
+  check(names[0] === 'ivy_test' && names.includes('kim_test'), `settled players are ranked (${names.slice(0, 3).join(', ')})`)
+  check(!names.includes('jon_test'), 'provisional ratings are left out')
+  check(!names.includes('gil_test'), 'closed accounts are left out')
+  check(board.you?.rank === 2 && board.you.rating === 1700, 'you see your own rank')
+
+  // Direct challenges.
+  jon.send({ t: 'challenge', tc: '5+3', rated: false, color: 'w', to: 'ivy_test' })
+  const made = await jon.next<{ t: 'challenge.created'; id: string }>((m) => m.t === 'challenge.created')
+  const inc = await ivy.next<{ t: 'challenge.incoming'; challenge: IncomingChallenge }>((m) => m.t === 'challenge.incoming')
+  check(inc.challenge.id === made.id && inc.challenge.from.name === 'jon_test', 'the challenged player is told at once')
+  kim.send({ t: 'challenge.accept', id: made.id })
+  const notYours = await kim.next<{ t: 'error'; message: string }>((m) => m.t === 'error')
+  check(/for ivy/i.test(notYours.message), 'nobody else can take a direct challenge')
+  jon.send({ t: 'watch', id: made.id })
+  await jon.game(made.id, (g) => g.challenge?.to === 'ivy_test')
+  ivy.send({ t: 'challenge.decline', id: made.id })
+  const declined = await jon.game(made.id, (g) => !!g.challenge?.declined)
+  check(declined.status === 'ended', 'declining tells the challenger')
+  check(!!(await ivy.next((m) => m.t === 'challenge.gone' && m.id === made.id)), 'a declined challenge leaves the target’s screen')
+
+  jon.send({ t: 'challenge', tc: '5+3', rated: false, color: 'b', to: 'ivy_test' })
+  const again = await jon.next<{ t: 'challenge.created'; id: string }>((m) => m.t === 'challenge.created')
+  await ivy.next((m) => m.t === 'challenge.incoming')
+  ivy.send({ t: 'challenge.accept', id: again.id })
+  const st = await jon.next<{ t: 'start'; id: string }>((m) => m.t === 'start')
+  check(st.id === again.id, 'accepting starts the game')
+  ivy.send({ t: 'watch', id: again.id })
+  const g = await ivy.game(again.id, (v) => v.status === 'live')
+  check(g.black?.name === 'jon_test', 'the challenger gets the side they asked for')
+  ivy.send({ t: 'abort', id: again.id })
+  await ivy.game(again.id, (v) => v.status === 'ended')
+
+  await ivy.http('/api/block', { method: 'POST', body: { name: 'kim_test', on: true } })
+  kim.send({ t: 'challenge', tc: '5+3', rated: false, color: 'w', to: 'ivy_test' })
+  const blockedErr = await kim.next<{ t: 'error'; message: string }>((m) => m.t === 'error')
+  check(/cannot challenge/i.test(blockedErr.message), 'blocked players cannot challenge each other')
+  kim.send({ t: 'challenge', tc: '5+3', rated: false, color: 'w', to: 'alice_test' })
+  const offline = await kim.next<{ t: 'error'; message: string }>((m) => m.t === 'error')
+  check(/not online/i.test(offline.message), 'you can only challenge players who are online')
+  const guest = new Client()
+  await guest.connect()
+  guest.send({ t: 'challenge', tc: '5+3', rated: false, color: 'w', to: 'ivy_test' })
+  const guestErr = await guest.next<{ t: 'error'; message: string }>((m) => m.t === 'error')
+  check(/sign in/i.test(guestErr.message), 'guests cannot challenge players directly')
+
+  jon.send({ t: 'challenge', tc: '5+3', rated: false, color: 'w', to: 'ivy_test' })
+  await ivy.next((m) => m.t === 'challenge.incoming')
+  const withdrawn = await jon.next<{ t: 'challenge.created'; id: string }>((m) => m.t === 'challenge.created')
+  jon.close()
+  check(!!(await ivy.next((m) => m.t === 'challenge.gone' && m.id === withdrawn.id)), 'a challenge is withdrawn when its sender leaves')
+
+  for (const c of [ivy, kim, guest]) c.close()
 }
 
 main()

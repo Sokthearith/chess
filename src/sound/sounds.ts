@@ -13,6 +13,9 @@ export type SoundKind =
   | 'promote'
   | 'start'
   | 'end'
+  | 'win'
+  | 'draw'
+  | 'loss'
   | 'tick'
   | 'illegal'
   // review judgements
@@ -232,6 +235,18 @@ const voices: Record<SoundKind, (c: AudioContext, out: AudioNode, t: number) => 
     tone(c, o, t, N.G5, { decay: 0.7, gain: 0.15, bell: true })
     tone(c, o, t + 0.16, N.E5, { decay: 0.7, gain: 0.15, bell: true })
     tone(c, o, t + 0.32, N.C5, { decay: 1.3, gain: 0.18, bell: true })
+  },
+  win: (c, o, t) => {
+    ;[N.C5, N.E5, N.G5, N.C6].forEach((f, i) => tone(c, o, t + i * 0.11, f, { decay: i === 3 ? 1.4 : 0.5, gain: 0.15 + i * 0.01, bell: true }))
+    sweep(c, o, t + 0.34, 4000, 8000, 0.5, 0.04, 0.6)
+  },
+  draw: (c, o, t) => {
+    tone(c, o, t, N.G5, { decay: 0.6, gain: 0.14, bell: true })
+    tone(c, o, t + 0.22, N.G5, { decay: 0.9, gain: 0.13, bell: true })
+  },
+  loss: (c, o, t) => {
+    tone(c, o, t, N.E5, { type: 'sine', decay: 0.5, gain: 0.1, bell: true })
+    tone(c, o, t + 0.2, N.C5, { type: 'sine', decay: 1, gain: 0.1, bell: true })
   },
   tick: (c, o, t) => knock(c, o, t, { click: 4200, clickQ: 2, clickDecay: 0.018, body: 900, bodyDecay: 0.015, gain: 0.35 }),
   illegal: (c, o, t) => {

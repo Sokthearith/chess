@@ -4,6 +4,7 @@ import { Footer } from '../../components/Footer'
 import { Nav } from '../../components/Nav'
 import { clearError, onMessage, send, subscribeLobby, useOnline } from '../../online/connection'
 import { ONLINE_TIME_CONTROLS, timeControl, type ColorChoice } from '../../online/protocol'
+import { FollowingPanel } from './FollowingPanel'
 import { playerLabel } from './OnlineGame'
 
 const PREF_KEY = 'oukplay.online.v1'
@@ -32,6 +33,21 @@ function savePrefs(p: Prefs) {
 }
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
+const clockText = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`
+
+/** Seconds since the current seek started, ticking once a second; null when not seeking. */
+function useSearchClock(key: string | null): number | null {
+  const [since, setSince] = useState<number | null>(null)
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    setSince(key ? Date.now() : null)
+    setNow(Date.now())
+    if (!key) return
+    const t = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(t)
+  }, [key])
+  return since === null ? null : Math.max(0, Math.round((now - since) / 1000))
+}
 
 export function Lobby() {
   const online = useOnline()
@@ -69,6 +85,11 @@ export function Lobby() {
   }, [seekParam, ratedParam, user, setParams])
 
   const seeking = online.seeking
+  const searched = useSearchClock(seeking ? `${seeking.tc}:${seeking.rated}` : null)
+  const playComputer = () => {
+    if (seeking) send({ t: 'seek.cancel' })
+    navigate('/play?now')
+  }
   const seek = (tc: string) => {
     clearError()
     if (seeking && seeking.tc === tc && seeking.rated === rated) send({ t: 'seek.cancel' })
@@ -136,6 +157,11 @@ export function Lobby() {
                 </label>
               </div>
             </div>
+            {guest && user ? (
+              <p className="mono mono--sm mono--mute">
+                Guests play casual games. <Link to="/login?next=/online">Sign in to play rated</Link>
+              </p>
+            ) : null}
             <ul className="quick__grid">
               {ONLINE_TIME_CONTROLS.map((tc) => {
                 const on = seeking?.tc === tc.id && seeking.rated === rated
@@ -146,7 +172,7 @@ export function Lobby() {
                       <span className="quick__tc display">
                         {tc.minutes} + {tc.increment}
                       </span>
-                      <span className="mono mono--sm">{on ? 'Searching — tap to stop' : cap(tc.speed)}</span>
+                      <span className="mono mono--sm">{on ? `Searching — ${clockText(searched ?? 0)} · tap to stop` : cap(tc.speed)}</span>
                       {!on && waiting ? <span className="quick__wait mono mono--sm">{waiting} waiting</span> : null}
                     </button>
                   </li>
@@ -157,6 +183,15 @@ export function Lobby() {
               <p className="mono mono--sm waiting-dot" role="status">
                 Looking for a {seeking.rated ? 'rated' : 'casual'} {seeking.tc} opponent
                 {seeking.rated ? ' near your rating' : ''}. Keep this tab open.
+                {searched !== null && searched >= 30 ? (
+                  <>
+                    {' '}
+                    Quiet right now?{' '}
+                    <button type="button" className="link-button" onClick={playComputer}>
+                      Play the computer instead
+                    </button>
+                  </>
+                ) : null}
               </p>
             ) : null}
           </div>
@@ -206,7 +241,7 @@ export function Lobby() {
         <section className="online__lists">
           <div aria-labelledby="seeks-head">
             <div className="shelf__head">
-              <h2 id="seeks-head">Open seeks</h2>
+              <h2 id="seeks-head">Players waiting</h2>
               <p className="mono mono--sm mono--mute">{others.length ? `${others.length} waiting` : 'none right now'}</p>
             </div>
             {others.length ? (
@@ -227,7 +262,12 @@ export function Lobby() {
                 })}
               </ul>
             ) : (
-              <p className="mono mono--sm mono--mute lobby-empty">When someone is waiting for a game, they show up here. Start a seek above and others will see yours.</p>
+              <p className="mono mono--sm mono--mute lobby-empty">
+                When someone is waiting for a game, they show up here. Pick a clock above and others will see you.{' '}
+                <button type="button" className="link-button" onClick={playComputer}>
+                  Or play the computer now
+                </button>
+              </p>
             )}
           </div>
           <div aria-labelledby="live-head">
@@ -257,6 +297,12 @@ export function Lobby() {
             )}
           </div>
         </section>
+        <FollowingPanel busy={!!playingNow} />
+        {user?.guest ? (
+          <p className="mono mono--sm">
+            <Link to="/leaderboard">See the leaderboard</Link>
+          </p>
+        ) : null}
       </main>
       <Footer />
     </>

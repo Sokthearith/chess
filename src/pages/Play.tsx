@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { Board } from '../board/Board'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Board, type BoardArrow } from '../board/Board'
+import { Celebration, type CelebrationTone } from '../components/Celebration'
 import { Clock } from '../components/Clock'
 import { Corner } from '../components/Corner'
 import { DrawHint } from '../components/DrawHint'
@@ -15,9 +16,22 @@ import type { Color } from '../game/types'
 import { useClock } from '../game/useClock'
 import { LEVELS, levelOf, useComputer } from '../game/useComputer'
 import { useGame } from '../game/useGame'
-import { TIME_CONTROLS, readConfig, saveConfig, type PlayConfig } from '../game/playConfig'
+import { TIME_CONTROLS, hasSavedConfig, readConfig, saveConfig, type PlayConfig } from '../game/playConfig'
 import { moveSound, play } from '../sound/sounds'
 import { storePgn } from '../analysis/library'
+import { useLiveEval } from '../analysis/useLiveEval'
+import { awardGame, type GamePay } from '../learn/play'
+import { ShortcutSheet } from '../components/ShortcutSheet'
+
+const PLAY_KEYS: [string, string][] = [
+  ['Tab', 'Reach the board (once), then the buttons'],
+  ['Arrows', 'On the board: move between squares'],
+  ['Enter / Space', 'On the board: pick a piece up, put it down'],
+  ['Esc', 'On the board: drop the piece, clear drawings'],
+  ['← / →', 'Off the board: step back and forward through the moves'],
+  ['Right-click / long press', 'Mark a square; drag to draw an arrow'],
+  ['?', 'Show these keys'],
+]
 
 const NAMES: Record<Color, string> = { w: 'White', b: 'Black' }
 const other = (c: Color): Color => (c === 'w' ? 'b' : 'w')
@@ -42,7 +56,7 @@ function Segmented<T extends string | number>({ label, value, options, onChange 
   )
 }
 
-function Setup({ config, onChange, onStart }: { config: PlayConfig; onChange: (c: PlayConfig) => void; onStart: () => void }) {
+function Setup({ config, onChange, onStart, returning }: { config: PlayConfig; onChange: (c: PlayConfig) => void; onStart: () => void; returning: boolean }) {
   const set = <K extends keyof PlayConfig>(k: K, v: PlayConfig[K]) => onChange({ ...config, [k]: v })
   const level = levelOf(config.level)
   const preview = useMemo(() => positionFromFen(START_FEN), [])
@@ -81,6 +95,11 @@ function Setup({ config, onChange, onStart }: { config: PlayConfig; onChange: (c
             }}
           >
             <h2 className="setup__title">New game</h2>
+            {returning ? (
+              <button type="button" className="btn setup__again" onClick={onStart}>
+                Play again — {config.opponent === 'computer' ? `level ${level.level}` : 'a friend'} · {tc.id === 'none' ? 'no clock' : tc.label}
+              </button>
+            ) : null}
             <p className="setup__note setup__online">
               Want a human opponent? <Link to="/online">Play online</Link> against anyone, or send a friend a link.
             </p>
@@ -179,8 +198,33 @@ interface GameProps {
   config: PlayConfig
   /** The side the player has (computer games); in friend games, the side at the bottom. */
   you: Color
-  onRematch: () => void
+  /** Play again; against the computer `levelStep` makes it one level easier (−1) or harder (+1). */
+  onRematch: (levelStep?: number) => void
   onSetup: () => void
+}
+
+/** The result's cause in plain words, for the card. */
+function reasonWords(reason: string, vsComputer: boolean, youLost: boolean, loser: Color | null): string {
+  switch (reason) {
+    case 'checkmate':
+      return 'Checkmate'
+    case 'time':
+      return vsComputer && youLost ? 'Your clock ran out' : `${loser ? NAMES[loser] : 'A'} clock ran out`.replace('White clock', "White's clock").replace('Black clock', "Black's clock")
+    case 'resignation':
+      return vsComputer ? 'You resigned' : `${loser ? NAMES[loser] : 'A player'} resigned`
+    case 'agreement':
+      return 'Draw agreed'
+    case 'stalemate':
+      return 'Stalemate'
+    case 'threefold repetition':
+      return 'The same position three times'
+    case 'insufficient material':
+      return 'Not enough pieces left to mate'
+    case 'fifty-move rule':
+      return 'Fifty moves without a capture or pawn move'
+    default:
+      return reason.charAt(0).toUpperCase() + reason.slice(1)
+  }
 }
 
 function Game({ config, you, onRematch, onSetup }: GameProps) {
@@ -202,6 +246,17 @@ function Game({ config, you, onRematch, onSetup }: GameProps) {
   const resultButton = useRef<HTMLButtonElement>(null)
   const startedAt = useRef(Date.now())
   const plies = state.history.length
+  /** A hint or takeback was used: the game still pays finish XP, never a win. */
+  const assisted = useRef(false)
+  /** XP is paid once per game, even if a lost game is taken back and finished again. */
+  const paid = useRef(false)
+  const [pay, setPay] = useState<GamePay | null>(null)
+  const [celebration, setCelebration] = useState<{ word: string; tone: CelebrationTone; delay: number } | null>(null)
+  const [cardDelay, setCardDelay] = useState<number | null>(null)
+  const [cardOpen, setCardOpen] = useState(true)
+  /** The position a hint was asked for; the arrow goes as soon as anyone moves. */
+  const [hintFor, setHintFor] = useState<string | null>(null)
+  const hint = useLiveEval(state.fen, hintFor === state.fen)
 
   const computerSide: Color | null = vsComputer ? other(you) : null
   const computerToMove = !!computerSide && position.turn === computerSide && game.isLive && !state.result && !state.pendingPromotion
@@ -233,8 +288,38 @@ function Game({ config, you, onRematch, onSetup }: GameProps) {
     else if (plies < prev) play('move')
   }, [plies]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (state.result) play('end', state.result.status === 'checkmate' ? 420 : 120)
-  }, [state.result])
+    const r = state.result
+    if (!r) {
+      setCelebration(null)
+      setCardDelay(null)
+      return
+    }
+    setCardOpen(true)
+    const mate = r.status === 'checkmate'
+    const outcome = !r.winner ? 'draw' : !vsComputer || r.winner === you ? 'win' : 'loss'
+    play(vsComputer ? outcome : r.winner ? 'end' : 'draw', mate ? 420 : 120)
+
+    // Win or draw: the word slams across the board once the mated king has fallen. A loss gets no fanfare.
+    if (outcome !== 'loss') {
+      const delay = mate ? 700 : 150
+      const word = mate ? 'Checkmate' : !r.winner ? 'Draw' : vsComputer ? 'You win' : `${NAMES[r.winner]} wins`
+      setCelebration({ word, tone: r.winner ? 'win' : 'draw', delay })
+      setCardDelay(delay + 1500)
+    }
+
+    if (!vsComputer || !plies) return
+    try {
+      storePgn(pgn(), `You v Stockfish level ${level.level}`, 'Played here')
+    } catch {
+      /* storage refused: the game is still on the board */
+    }
+    if (paid.current) {
+      setPay({ xp: 0, note: 'No more XP — this game was already scored' })
+      return
+    }
+    paid.current = true
+    setPay(awardGame({ mode: 'computer', result: outcome, level: config.level, plies, mate, resigned: r.status === 'resigned', assisted: assisted.current }))
+  }, [state.result]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (state.viewPly === null) return
     if (state.viewPly > 0) play(moveSound(state.history[state.viewPly - 1].san))
@@ -250,7 +335,7 @@ function Game({ config, you, onRematch, onSetup }: GameProps) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
       const t = e.target as HTMLElement | null
-      if (t?.closest('[role="grid"], [role="dialog"], input, textarea, select')) return
+      if (t?.closest('[role="grid"], [role="dialog"], dialog, input, textarea, select')) return
       e.preventDefault()
       const current = state.viewPly ?? plies
       const next = e.key === 'ArrowLeft' ? Math.max(0, current - 1) : Math.min(plies, current + 1)
@@ -264,6 +349,7 @@ function Game({ config, you, onRematch, onSetup }: GameProps) {
 
   const takeback = () => {
     if (!game.isLive || !plies) return
+    if (vsComputer) assisted.current = true
     // Against the computer, take back your own last move too, so it is your turn again.
     if (vsComputer && liveTurn === you && plies >= 2) {
       game.undo()
@@ -340,7 +426,25 @@ function Game({ config, you, onRematch, onSetup }: GameProps) {
   )
 
   const youWon = vsComputer && result?.winner === you
-  const headline = !result ? '' : result.winner ? (vsComputer ? (youWon ? 'You win' : 'Stockfish wins') : `${NAMES[result.winner]} wins`) : 'Draw'
+  const youLost = vsComputer && !!result?.winner && result.winner !== you
+  const headline = !result ? '' : result.winner ? (vsComputer ? (youWon ? 'You win' : 'You lost') : `${NAMES[result.winner]} wins`) : 'Draw'
+  const loser: Color | null = result?.winner ? other(result.winner) : null
+  const why = result ? `${reasonWords(result.reason, vsComputer, youLost, loser)} on move ${Math.max(1, Math.ceil(plies / 2))}` : ''
+
+  const yourTurnToPlay = vsComputer && game.canPlay && liveTurn === you && !thinking && !state.pendingPromotion
+  const hintShown = hintFor === state.fen
+  const askHint = () => {
+    if (!yourTurnToPlay) return
+    assisted.current = true
+    setHintFor(state.fen)
+  }
+  const best = hintShown ? hint.evaluation?.bestMove : undefined
+  const arrows: BoardArrow[] = best ? [{ from: best.slice(0, 2), to: best.slice(2, 4), tone: 'best' }] : []
+  const hintLabel = !hintShown ? 'Hint' : hint.thinking ? 'Thinking…' : best ? 'Hint shown' : 'No hint'
+  const takebackLoss = () => {
+    setCelebration(null)
+    takeback()
+  }
   const engineLabel = !config.showEval
     ? 'bar off'
     : engineStatus === 'loading'
@@ -360,7 +464,7 @@ function Game({ config, you, onRematch, onSetup }: GameProps) {
           <Corner pos="tl" label="Move" value={String(moveNo)} cross />
           <Corner pos="tr" label={vsComputer ? `Level ${level.level}` : 'Clock'} value={timed ? tc.label : 'no clock'} cross />
           <Corner pos="bl" label="Status" value={status} />
-          <Corner pos="br" label="Eval" value={fallback && vsComputer ? 'engine off, random moves' : engineLabel} mute />
+          <Corner pos="br" label="Eval bar" value={fallback && vsComputer ? "engine didn't load — the computer plays random moves" : engineLabel} mute />
 
           <div className={`play__main${config.showEval ? '' : ' play__main--solo'}`}>
             <div className="board-stage">
@@ -376,23 +480,51 @@ function Game({ config, you, onRematch, onSetup }: GameProps) {
                 onPromote={game.promote}
                 onCancelPromotion={game.cancelPromotion}
                 mated={result?.status === 'checkmate' && game.isLive ? position.checkSquare : null}
+                arrows={arrows}
+                onIllegal={() => play('illegal')}
               />
-              {result ? (
-                <div className="result" role="dialog" aria-labelledby="result-head" aria-describedby="result-why">
+              {celebration ? <Celebration key={celebration.word + plies} word={celebration.word} tone={celebration.tone} delay={celebration.delay} onDone={() => setCelebration(null)} /> : null}
+              {result && cardOpen ? (
+                <div
+                  className={`result${cardDelay ? ' result--late' : ''}`}
+                  style={cardDelay ? ({ '--card-delay': `${cardDelay}ms` } as CSSProperties) : undefined}
+                  role="dialog"
+                  aria-labelledby="result-head"
+                  aria-describedby="result-why"
+                >
                   <div className="result__card on-ink">
                     <h2 id="result-head">{headline}</h2>
                     <p id="result-why" className="mono mono--mute">
-                      By {result.reason} — move {Math.ceil(plies / 2)}
+                      {why}
                     </p>
+                    {pay ? <p className="mono mono--sm result__xp">{pay.note}</p> : null}
                     <div className="result__actions">
-                      <button ref={resultButton} type="button" className="btn" onClick={onRematch}>
+                      <button ref={resultButton} type="button" className="btn" onClick={() => onRematch()}>
                         Rematch
                       </button>
+                      {vsComputer && config.level > 1 ? (
+                        <button type="button" className="btn btn--quiet" onClick={() => onRematch(-1)}>
+                          Easier
+                        </button>
+                      ) : null}
+                      {vsComputer && config.level < 8 ? (
+                        <button type="button" className="btn btn--quiet" onClick={() => onRematch(1)}>
+                          Harder
+                        </button>
+                      ) : null}
+                      {youLost && result.status === 'checkmate' && plies >= 2 ? (
+                        <button type="button" className="btn btn--quiet" onClick={takebackLoss}>
+                          Take back last move
+                        </button>
+                      ) : null}
                       {plies ? (
                         <button type="button" className="btn btn--quiet" onClick={review}>
                           Review game
                         </button>
                       ) : null}
+                      <button type="button" className="btn btn--quiet" onClick={() => setCardOpen(false)}>
+                        View board
+                      </button>
                       <button type="button" className="btn btn--quiet" onClick={onSetup}>
                         New setup
                       </button>
@@ -418,6 +550,16 @@ function Game({ config, you, onRematch, onSetup }: GameProps) {
                   Back to live
                 </button>
               ) : null}
+              {result && !cardOpen ? (
+                <button type="button" className="btn btn--sm" onClick={() => setCardOpen(true)}>
+                  Show result
+                </button>
+              ) : null}
+              {vsComputer ? (
+                <button type="button" className="btn btn--quiet btn--sm" onClick={askHint} disabled={!yourTurnToPlay || hintShown} title="Shows Stockfish's best move. A game with a hint earns finish XP only.">
+                  {hintLabel}
+                </button>
+              ) : null}
               <button type="button" className="btn btn--quiet btn--sm" onClick={takeback} disabled={!plies || !game.isLive || !!result}>
                 Take back
               </button>
@@ -440,6 +582,7 @@ function Game({ config, you, onRematch, onSetup }: GameProps) {
                   Review game
                 </button>
               ) : null}
+              <ShortcutSheet keys={PLAY_KEYS} />
             </div>
             {armed ? (
               <p className="mono mono--sm mono--mute" role="status">
@@ -456,30 +599,45 @@ function Game({ config, you, onRematch, onSetup }: GameProps) {
 
 /* ------------------------------------------------------------------- page */
 
+const sideFor = (c: PlayConfig): Color => (c.opponent === 'friend' ? 'w' : c.side === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : c.side)
+
 export function Play() {
+  const location = useLocation()
+  const navigate = useNavigate()
+  // `/play?now` (the home page's Play now) skips the form and starts with the last settings.
+  const [now] = useState(() => new URLSearchParams(location.search).has('now'))
   const [config, setConfig] = useState<PlayConfig>(readConfig)
-  const [phase, setPhase] = useState<'setup' | 'playing'>('setup')
+  const [returning] = useState(hasSavedConfig)
+  const [phase, setPhase] = useState<'setup' | 'playing'>(now ? 'playing' : 'setup')
   const [round, setRound] = useState(0)
-  const [you, setYou] = useState<Color>('w')
+  const [you, setYou] = useState<Color>(() => sideFor(config))
+
+  useEffect(() => {
+    if (!now) return
+    saveConfig(config)
+    play('start')
+    navigate('/play', { replace: true })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = (c: PlayConfig) => {
     setConfig(c)
     saveConfig(c)
   }
   const start = () => {
-    const side: Color = config.opponent === 'friend' ? 'w' : config.side === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : config.side
-    setYou(side)
+    saveConfig(config)
+    setYou(sideFor(config))
     setRound((r) => r + 1)
     setPhase('playing')
     play('start')
   }
-  const rematch = () => {
+  const rematch = (levelStep = 0) => {
+    if (levelStep) save({ ...config, level: Math.max(1, Math.min(8, config.level + levelStep)) })
     // Against the computer a rematch swaps colours when the side was random.
     if (config.opponent === 'computer' && config.side === 'random') setYou((y) => other(y))
     setRound((r) => r + 1)
     play('start')
   }
 
-  if (phase === 'setup') return <Setup config={config} onChange={save} onStart={start} />
+  if (phase === 'setup') return <Setup config={config} onChange={save} onStart={start} returning={returning} />
   return <Game key={round} config={config} you={you} onRematch={rematch} onSetup={() => setPhase('setup')} />
 }

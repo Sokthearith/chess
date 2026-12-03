@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { ChallengeDialog } from '../../components/ChallengeDialog'
 import { Footer } from '../../components/Footer'
 import { Nav } from '../../components/Nav'
-import { profile as fetchProfile } from '../../online/api'
+import { RatingGraph } from '../../components/RatingGraph'
+import { ReportDialog } from '../../components/ReportDialog'
+import { block, follow, profile as fetchProfile } from '../../online/api'
 import { useOnline } from '../../online/connection'
 import { REASON_WORDS, SPEEDS, type Profile as ProfileData } from '../../online/protocol'
 
@@ -18,6 +21,10 @@ export function Profile() {
   const { user } = useOnline()
   const [data, setData] = useState<ProfileData | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [reporting, setReporting] = useState(false)
+  const [blockBusy, setBlockBusy] = useState(false)
+  const [blockError, setBlockError] = useState<string | null>(null)
+  const [challenging, setChallenging] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -32,6 +39,37 @@ export function Profile() {
   }, [name])
 
   const mine = !!user && !user.guest && user.name.toLowerCase() === name.toLowerCase()
+  const signedIn = !!user && !user.guest
+  const isMod = user?.role === 'mod' || user?.role === 'admin'
+  const hideRatings = !!data && (data.marked || data.closed)
+
+  const toggleFollow = async () => {
+    if (!data) return
+    setBlockBusy(true)
+    setBlockError(null)
+    try {
+      const r = await follow(data.name, !data.following)
+      setData({ ...data, following: r.following, followers: r.followers })
+    } catch (e) {
+      setBlockError(e instanceof Error ? e.message : 'Something went wrong.')
+    } finally {
+      setBlockBusy(false)
+    }
+  }
+
+  const toggleBlock = async () => {
+    if (!data) return
+    setBlockBusy(true)
+    setBlockError(null)
+    try {
+      const blocked = await block(data.name, !data.blocked)
+      setData({ ...data, blocked })
+    } catch (e) {
+      setBlockError(e instanceof Error ? e.message : 'Something went wrong.')
+    } finally {
+      setBlockBusy(false)
+    }
+  }
 
   return (
     <>
@@ -58,6 +96,9 @@ export function Profile() {
                   Joined {dateOf(data.createdAt)} — {data.record.win} won, {data.record.loss} lost, {data.record.draw} drawn
                   {data.online ? ' — online now' : ''}
                 </p>
+                <p className="mono mono--sm mono--mute">
+                  {data.followers} {data.followers === 1 ? 'follower' : 'followers'}
+                </p>
                 <div className="play__controls">
                   {data.playing ? (
                     <Link className="btn btn--sm" to={`/game/${data.playing}`}>
@@ -69,13 +110,52 @@ export function Profile() {
                       Account
                     </Link>
                   ) : null}
+                  {signedIn && !mine && !data.closed && !data.blocked && data.online && !data.playing ? (
+                    <button type="button" className="btn btn--sm" onClick={() => setChallenging(true)}>
+                      Challenge
+                    </button>
+                  ) : null}
+                  {signedIn && !mine && !data.closed ? (
+                    <>
+                      <button type="button" className="btn btn--quiet btn--sm" aria-pressed={!!data.following} disabled={blockBusy} onClick={toggleFollow}>
+                        {data.following ? 'Following' : 'Follow'}
+                      </button>
+                      <button type="button" className="btn btn--quiet btn--sm" aria-pressed={!!data.blocked} disabled={blockBusy} onClick={toggleBlock}>
+                        {data.blocked ? 'Unblock' : 'Block'}
+                      </button>
+                      <button type="button" className="btn btn--quiet btn--sm" onClick={() => setReporting(true)}>
+                        Report
+                      </button>
+                    </>
+                  ) : null}
+                  {isMod && !mine ? (
+                    <Link className="btn btn--quiet btn--sm" to={`/mod?u=${encodeURIComponent(data.name)}`}>
+                      Moderate
+                    </Link>
+                  ) : null}
                 </div>
+                {blockError ? (
+                  <p className="connect__help connect__help--error mono mono--sm" role="alert">
+                    {blockError}
+                  </p>
+                ) : null}
+                {signedIn && !mine && !data.closed && !data.blocked && !data.online ? (
+                  <p className="mono mono--sm mono--mute">Offline — you can challenge {data.name} when they are online{data.following ? '' : '. Follow them to see when that is'}.</p>
+                ) : null}
+                {data.blocked ? (
+                  <p className="mono mono--sm mono--mute">Blocked — you will not be paired, challenged or see each other’s chat.</p>
+                ) : null}
+                {data.closed ? <p className="online__banner">This account has been closed by a moderator.</p> : null}
+                {data.marked && !data.closed ? (
+                  <p className="online__banner">This player broke the fair-play rules. Their ratings are hidden, and games against them do not change yours.</p>
+                ) : null}
                 {mine && user && user.recovery === false ? (
                   <p className="online__banner">
                     You have no recovery code, so a forgotten password would lose this account. <Link to="/account">Make one now</Link>
                   </p>
                 ) : null}
               </div>
+              {hideRatings ? null : (
               <div className="stats">
                 {SPEEDS.map((s) => {
                   const r = data.ratings[s]
@@ -94,7 +174,20 @@ export function Profile() {
                   )
                 })}
               </div>
+              )}
             </section>
+
+            {data.history && !hideRatings ? (
+              <section className="archive" aria-labelledby="graph-head">
+                <div className="archive__bar">
+                  <h2 id="graph-head">Rating</h2>
+                  <Link className="mono mono--sm" to="/leaderboard">
+                    Leaderboard
+                  </Link>
+                </div>
+                <RatingGraph history={data.history} initial={SPEEDS.reduce((a, b) => (data.ratings[b].games > data.ratings[a].games ? b : a))} />
+              </section>
+            ) : null}
 
             <section className="archive" aria-labelledby="hist-head">
               <div className="archive__bar">
@@ -134,6 +227,8 @@ export function Profile() {
             </section>
           </>
         )}
+        {data && signedIn && !mine ? <ReportDialog name={data.name} open={reporting} onClose={() => setReporting(false)} /> : null}
+        {data && signedIn && !mine ? <ChallengeDialog name={data.name} open={challenging} onClose={() => setChallenging(false)} /> : null}
       </main>
       <Footer />
     </>

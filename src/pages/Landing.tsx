@@ -65,7 +65,7 @@ export function Landing() {
       stat: road.done ? `${road.done} of ${road.total} steps done` : `${road.total} steps, 4 stages`,
     },
     { to: '/learn/puzzles', piece: 'n', title: 'Puzzles', body: 'Real positions from real games, matched to your rating. Find the move that wins.', stat: `Your rating — ${p.puzzleRating}` },
-    { to: '/analysis#lib-head', piece: 'b', title: 'Famous games', body: 'The Immortal, the Opera Game, Fischer at thirteen, Kasparov’s Immortal: replay them with the engine.', stat: `${FAMOUS_GAMES.length} classics, 1750 on` },
+    { to: '/online', piece: 'b', title: 'Online', body: 'Pick a clock and play a real person in seconds, or send a friend a link. No account needed to start.', stat: 'bullet to classical · rated or casual' },
     { to: '/games', piece: 'p', title: 'Your games', body: 'Pull your Chess.com archive by username, review any game, and star the ones worth keeping.', stat: saved.length ? `${saved.length} saved` : 'Chess.com archive' },
   ]
 
@@ -95,8 +95,11 @@ export function Landing() {
             <div className="hero__lede reveal" style={{ '--i': 1 } as React.CSSProperties}>
               <p className="lead">Play Stockfish or a friend, review every move you make, and learn from the first pawn push to master endings. In the browser, free, nothing to install.</p>
               <div className="hero__actions">
-                <Link to="/play" className="btn">
-                  Play a game
+                <Link to="/play?now" className="btn">
+                  Play now
+                </Link>
+                <Link to="/online" className="btn btn--quiet">
+                  Play online
                 </Link>
                 <Link to="/analysis" className="btn btn--quiet">
                   Review a game
@@ -305,8 +308,8 @@ export function Landing() {
             <h2 id="band-head">White moves first.</h2>
             <div className="band__cta">
               <p className="mono mono--mute">Stockfish — eight levels waiting</p>
-              <Link to="/play" className="btn">
-                Start a game
+              <Link to="/play?now" className="btn">
+                Play now
               </Link>
             </div>
           </div>

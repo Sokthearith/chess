@@ -174,8 +174,9 @@ body::before {
 .play__side > * { grid-column: 1 / -1; padding-inline: var(--space-sm); }
 .play__side > .player--top { order: 1; }
 .play__side > .player--bottom { order: 3; }
-.play__side > .play__controls { order: 4; }
-.play__side > .status { order: 5; }
+.play__side > .status { order: 4; }
+.play__side > .play__tip { order: 4; }
+.play__side > .play__controls { order: 5; }
 .play__side > .graph { order: 6; width: auto; }
 .play__side > .moves { order: 7; margin-inline: var(--space-sm); padding-inline: 0; }
 /* Review on phones: verdict, engine lines and the variation sit straight under the board. */
@@ -394,6 +395,60 @@ body::before {
 .accuracy--landed { animation: settle 420ms var(--ease-out) both; }
 @keyframes settle { 0% { transform: scale(1); } 40% { transform: scale(1.06); } 100% { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .result__card, .result__card h2, .promo, .accuracy--landed { animation: none; } }
+/* A celebrated result: the card waits for the slam to clear (DESIGN.md §19). */
+.result--late .result__card { animation-delay: var(--card-delay); }
+.result--late .result__card h2 { animation-delay: calc(var(--card-delay) + 90ms); }
+@media (prefers-reduced-motion: reduce) { .result--late .result__card, .result--late .result__card h2 { animation: card-wait 1ms linear var(--card-delay) both; } }
+@keyframes card-wait { from { opacity: 0; } }
+
+/* celebration: a word slammed across the board, ink rules flying out behind it */
+.celebrate { position: absolute; inset: 0; z-index: calc(var(--z-raised) + 1); display: grid; place-items: center; pointer-events: none; overflow: hidden; container-type: size; animation: celebrate-out 320ms var(--ease-out) calc(var(--delay) + var(--hold) - 320ms) both; }
+.celebrate__word { position: relative; z-index: 1; font-family: var(--font-display); font-weight: var(--display-weight); text-transform: var(--display-case); letter-spacing: var(--tracking-display); line-height: 0.95; font-size: min(6.5rem, calc(92cqi / (var(--len, 9) * 0.7))); white-space: nowrap; text-align: center; background: var(--color-ink); color: var(--color-paper); padding: 0.06em 0.22em 0.02em; border: 2px solid var(--color-paper); outline: 2px solid var(--color-ink); animation: slam 420ms cubic-bezier(0.2, 0.7, 0.2, 1) var(--delay) both; }
+.celebrate--win .celebrate__word { box-shadow: inset 0 -0.12em 0 var(--color-accent); }
+.celebrate--small .celebrate__word { font-size: min(4rem, calc(70cqi / (var(--len, 9) * 0.7))); }
+.celebrate__ray { position: absolute; left: 50%; top: 50%; width: 8px; margin-left: -4px; height: 20%; background: var(--color-ink); border: 2px solid var(--color-paper); transform-origin: 50% 0; opacity: 0; animation: fly 1000ms cubic-bezier(0.25, 0.6, 0.35, 1) calc(var(--delay) + 100ms) both; }
+.celebrate--win .celebrate__ray:nth-child(3n) { background: var(--color-accent); }
+.celebrate--small .celebrate__ray { height: 14%; animation-duration: 800ms; }
+@keyframes slam { 0% { opacity: 0; transform: scale(1.6); } 55% { opacity: 1; transform: scale(0.96); } 100% { opacity: 1; transform: none; } }
+@keyframes celebrate-out { to { opacity: 0; } }
+@keyframes fly { 0% { opacity: 0; transform: rotate(var(--a)) translateY(40%) scaleY(0.3); } 12% { opacity: 1; } 70% { opacity: 1; } 100% { opacity: 0; transform: rotate(var(--a)) translateY(230%) scaleY(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .celebrate__ray { display: none; }
+  .celebrate__word { animation: card-wait 1ms linear var(--delay) both; }
+  .celebrate { animation-duration: 1ms; }
+}
+/* review progress: one thin ink rule across the top of the board while Stockfish grades */
+.review-bar { position: absolute; left: 0; right: 0; top: -9px; height: 3px; background: color-mix(in srgb, var(--color-ink) 14%, transparent); overflow: hidden; }
+.review-bar > span { display: block; height: 100%; background: var(--color-ink); transform-origin: 0 50%; transition: transform 300ms var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .review-bar > span { transition: none; } }
+
+/* retry your mistakes */
+.retry .prompt { display: grid; gap: var(--space-xs); }
+.play__side.retry > .prompt { order: 3; }
+.play__side.retry > .retry__list { order: 6; }
+.prompt__note { color: var(--color-ink); }
+.retry__list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--color-rule); }
+.retry__item { display: flex; justify-content: space-between; gap: var(--space-sm); padding: var(--space-2xs, 4px) 0; border-bottom: 1px solid var(--color-rule); }
+.retry__item--on { font-weight: 600; }
+
+/* shortcut sheet */
+.keysheet { margin: auto; border: 2px solid var(--color-ink); border-radius: 0; background: var(--color-paper); color: var(--color-ink); padding: var(--space-lg); width: min(92vw, 30rem); max-height: 85svh; }
+.keysheet::backdrop { background: color-mix(in srgb, var(--color-ink) 45%, transparent); }
+.keysheet__head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-md); margin-bottom: var(--space-sm); }
+.keysheet__head h2 { font-size: var(--text-2xl); }
+.keysheet__list { margin: 0; border-top: 2px solid var(--color-ink); }
+.keysheet__row { display: grid; grid-template-columns: 10.5rem 1fr; gap: var(--space-md); padding: var(--space-xs) 0; border-bottom: 1px solid var(--color-rule); }
+.keysheet__row dt kbd { font-family: var(--font-mono); font-size: var(--text-xs); letter-spacing: var(--tracking-control); text-transform: var(--label-case); }
+.keysheet__row dd { margin: 0; }
+@media (max-width: 30rem) { .keysheet__row { grid-template-columns: 1fr; gap: var(--space-3xs); } }
+
+/* A button that reads as a link inside running text. */
+.link-button { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; text-underline-offset: 0.2em; cursor: pointer; text-transform: inherit; letter-spacing: inherit; }
+.link-button:hover { text-decoration-thickness: 2px; }
+.link-button:focus-visible { outline: 3px solid var(--color-ink); outline-offset: 2px; }
+/* An illegal tap: the selected piece shakes its head. */
+.sq--nope > .piece { animation: shudder 360ms var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .sq--nope > .piece { animation: none; } }
 
 /* ---------- games & analysis ---------- */
 .games { display: grid; gap: var(--space-2xl); padding-block: var(--space-xl) var(--section-gap-s); }
@@ -616,6 +671,24 @@ body::before {
 .steps__pip--on, .steps__pip--on:hover { background: var(--color-ink); color: var(--color-paper); }
 @media (prefers-reduced-motion: reduce) { .meter__fill { transition: none; } }
 
+/* ---------- lessons: learn → try → solo (added 2026-12-03, DESIGN.md §18) ---------- */
+.phases { display: flex; flex-wrap: wrap; gap: var(--space-sm) var(--space-md); }
+.phases__group { display: grid; gap: var(--space-3xs); align-content: start; }
+.phases__label { text-transform: var(--label-case); letter-spacing: var(--tracking-mono); }
+.steps__pip { display: inline-grid; place-content: center; justify-items: center; line-height: 1.1; padding: 0 var(--space-3xs); }
+.steps__stars { font-family: var(--font-mono); font-size: 0.6rem; letter-spacing: 0.05em; line-height: 1; }
+.trainer__hint { border-left: 2px solid var(--color-ink); padding-left: var(--space-xs); }
+.trainer__hint .mono { margin-right: var(--space-2xs); text-transform: var(--label-case); }
+.reviewrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "kick go" "title go" "body go"; gap: var(--space-3xs) var(--space-md); align-items: baseline; padding: var(--space-md) var(--space-lg); margin-block: var(--space-md) var(--space-lg); background: var(--color-ink); color: var(--color-paper); text-decoration: none; transition: background-color var(--dur-micro) var(--ease-out); }
+.reviewrow:hover { background: var(--color-ink-2); }
+.reviewrow:focus-visible { outline: 3px solid var(--color-ink); outline-offset: 3px; }
+.reviewrow > .mono:first-child { grid-area: kick; }
+.reviewrow__title { grid-area: title; font-family: var(--font-display); font-weight: var(--display-weight); font-size: var(--text-2xl); text-transform: var(--display-case); line-height: 1; }
+.reviewrow__body { grid-area: body; max-width: 60ch; }
+.reviewrow__go { grid-area: go; align-self: center; border: 1px solid currentColor; padding: var(--space-2xs) var(--space-xs); text-transform: var(--label-case); }
+.learn-tabs__count { color: var(--color-ink); font-weight: 600; }
+@media (max-width: 40rem) { .reviewrow { grid-template-areas: "kick" "title" "body" "go"; grid-template-columns: minmax(0, 1fr); } .reviewrow__go { justify-self: start; } }
+
 /* ---------- theme picker (added 2026-11-10) ---------- */
 .nav__theme { appearance: none; background: none; border: 0; border-bottom: 2px solid transparent; color: inherit; cursor: pointer; font-family: var(--font-mono); font-size: var(--text-xs); letter-spacing: var(--tracking-mono); font-weight: 500; text-transform: var(--label-case); min-height: 44px; padding: var(--space-sm) 0; display: inline-flex; align-items: center; gap: var(--space-xs); }
 .nav__theme:hover, .nav__theme[aria-expanded="true"] { border-bottom-color: var(--color-ink); }
@@ -734,6 +807,8 @@ body::before {
 .check input { width: 20px; height: 20px; accent-color: var(--color-ink); flex: none; margin: 0; }
 .result__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-xs); margin-top: var(--space-xs); }
 .result__actions .btn { margin-top: 0; }
+.result__xp { color: var(--color-paper); }
+.setup__again { width: 100%; }
 
 /* ---------- phone nav (added 2026-11-10) ---------- */
 .nav__menu { display: none; appearance: none; background: none; border: 1px solid var(--color-ink); border-radius: var(--radius-control); color: inherit; cursor: pointer; font-family: var(--font-mono); font-size: var(--text-xs); letter-spacing: var(--tracking-mono); font-weight: 500; text-transform: var(--label-case); min-height: 44px; padding: 0 var(--space-sm); align-items: center; gap: var(--space-xs); }
@@ -1120,3 +1195,94 @@ button.chip:not(.chip--on) { color: inherit; }
 .account__section h2 { font-size: var(--text-2xl); }
 .account__link { appearance: none; background: none; border: 0; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; justify-self: start; min-height: 32px; }
 .account__link:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+
+/* ---------- block, report, moderate (added 2026-12-03, DESIGN.md §20) ----------
+   Ink frames and rules only: reports and mod actions are serious but not errors,
+   so no red. The ink-filled flag marks a standing sanction (closed, marked). */
+.dialog { margin: auto; border: 2px solid var(--color-ink); outline: 2px solid var(--color-paper); background: var(--color-paper); color: var(--color-ink); padding: 0; width: min(36rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; }
+.dialog::backdrop { background: color-mix(in srgb, var(--color-ink) 45%, transparent); }
+.dialog__body { display: grid; gap: var(--space-md); padding: var(--space-lg); }
+.dialog__body h2 { font-size: var(--text-2xl); overflow-wrap: anywhere; }
+.dialog__reasons { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dialog__note { min-height: 0; resize: vertical; line-height: 1.5; font-family: var(--font-mono); font-size: var(--text-sm); }
+@media (prefers-reduced-motion: no-preference) { .dialog[open] { animation: card-in var(--dur-long) var(--ease-out) both; } }
+
+.notice { background: var(--color-ink); color: var(--color-paper); border-bottom: 2px solid var(--color-paper); }
+.notice__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm) var(--space-md); padding-block: var(--space-sm); }
+.notice__row p { max-width: 70ch; }
+.notice__label { font-weight: 600; }
+.notice__ok { background: var(--color-paper); color: var(--color-ink); border-color: var(--color-paper); }
+.notice__ok:hover { background: var(--color-paper-2); }
+
+.mod { display: grid; gap: var(--space-xl); padding-block: var(--space-xl) var(--section-gap-s); }
+.mod__lookup { max-width: 28rem; }
+.mod__h2 { font-size: var(--text-2xl); }
+.mod__grid { display: grid; gap: var(--space-2xl); align-items: start; }
+@media (min-width: 64rem) { .mod__grid { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); } }
+.mod__row--on { background: var(--color-paper-2); }
+.mod__panel { display: grid; gap: var(--space-lg); border-top: 2px solid var(--color-rule); padding-top: var(--space-md); }
+.mod__who { display: grid; gap: var(--space-xs); }
+.mod__who h2 { font-size: var(--text-3xl); overflow-wrap: anywhere; }
+.mod__who h2 a { color: inherit; }
+.mod__flags { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2xs); }
+.mod__flag { border: 1px solid var(--color-ink); padding: var(--space-3xs) var(--space-xs); text-transform: var(--label-case); letter-spacing: var(--tracking-mono); }
+.mod__flag--ink { background: var(--color-ink); color: var(--color-paper); }
+.mod__actions { display: grid; gap: var(--space-sm); border: 2px solid var(--color-ink); padding: var(--space-md); }
+.mod__section { display: grid; gap: var(--space-xs); border-top: 1px solid var(--color-rule); padding-top: var(--space-sm); }
+.mod__section h3 { font-size: var(--text-xl); }
+.mod__reports, .mod__games { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2xs); }
+.mod__report { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-xs); align-items: center; border-left: 3px solid transparent; padding-left: var(--space-xs); }
+.mod__report--on { border-left-color: var(--color-ink); background: var(--color-paper-2); }
+.mod__pick { appearance: none; background: none; border: 0; color: inherit; font: inherit; text-align: left; display: grid; gap: var(--space-3xs); padding: var(--space-xs) 0; cursor: pointer; min-height: 44px; }
+.mod__pick:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+.mod__note { overflow-wrap: anywhere; }
+.mod__chat { max-height: 16rem; border: 1px solid var(--color-rule); padding: var(--space-xs); }
+.mod__games a { color: inherit; }
+
+/* ---------- rating graph, leaderboard, follows, direct challenges (added 2026-12-03, DESIGN.md §21) ---------- */
+.rgraph { display: grid; gap: var(--space-sm); }
+.rgraph__tabs { grid-template-columns: repeat(auto-fit, minmax(6rem, 8rem)); }
+.rgraph__tabs .seg__opt { appearance: none; color: inherit; font: inherit; min-height: 40px; }
+.rgraph__tabs .seg__opt--on { color: var(--color-paper); }
+.rgraph__plot { position: relative; height: 140px; border: 1px solid var(--color-ink); background: var(--color-paper); cursor: crosshair; touch-action: pan-y; }
+.rgraph__plot svg { display: block; }
+.rgraph__area { fill: color-mix(in srgb, var(--color-ink) 8%, transparent); }
+.rgraph__line { fill: none; stroke: var(--color-ink); stroke-width: 2; stroke-linejoin: round; }
+.rgraph__cursor { stroke: var(--color-ink); stroke-width: 1; stroke-dasharray: 2 3; shape-rendering: crispEdges; }
+.rgraph__dot { fill: var(--color-paper); stroke: var(--color-ink); stroke-width: 2; }
+.rgraph__plot { margin-left: 3.25rem; }
+.rgraph__axis { position: absolute; right: calc(100% + 6px); color: var(--color-muted); line-height: 1; pointer-events: none; }
+.rgraph__axis--hi { top: 0; }
+.rgraph__axis--lo { bottom: 0; }
+.rgraph__tip { position: absolute; top: calc(100% + 4px); width: 140px; text-align: center; pointer-events: none; }
+.rgraph { padding-bottom: var(--space-md); }
+
+.leaders { display: grid; gap: var(--space-lg); padding-block: var(--space-xl) var(--section-gap-s); }
+.leaders__tabs { grid-template-columns: repeat(4, minmax(0, 9rem)); }
+.leaders__tabs .seg__opt { appearance: none; color: inherit; font: inherit; }
+.leaders__tabs .seg__opt--on { color: var(--color-paper); }
+.leaders__list { list-style: none; margin: 0; padding: 0; border-top: 2px solid var(--color-rule); max-width: 48rem; }
+.leaders__row { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr) auto; grid-template-areas: "rank name rating" "rank meta rating"; align-items: center; gap: 0 var(--space-md); padding: var(--space-xs) var(--space-xs); border-bottom: 1px solid var(--color-paper-2); }
+.leaders__rank { grid-area: rank; font-size: var(--text-2xl); font-variant-numeric: tabular-nums; color: var(--color-muted); }
+.leaders__row--top .leaders__rank { color: var(--color-ink); }
+.leaders__name { grid-area: name; color: inherit; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leaders__meta { grid-area: meta; }
+.leaders__rating { grid-area: rating; font-size: var(--text-2xl); font-variant-numeric: tabular-nums; }
+.leaders__row--you { background: var(--color-paper-2); box-shadow: inset 3px 0 0 var(--color-ink); }
+
+.online__follow { display: grid; gap: var(--space-sm); max-width: 48rem; }
+.lobby-row__who { color: inherit; }
+.lobby-row--off { opacity: 0.6; }
+
+/* Challenges sent to you: ink cards stacked bottom left (the Learn toasts own bottom right). */
+.incoming { position: fixed; left: var(--space-md); bottom: var(--space-md); z-index: var(--z-toast); display: grid; gap: var(--space-xs); width: min(22rem, calc(100vw - 2 * var(--space-md))); }
+.incoming__card { display: grid; gap: var(--space-2xs); padding: var(--space-sm) var(--space-md); background: var(--color-ink); color: var(--color-paper); border: 2px solid var(--color-paper); outline: 2px solid var(--color-ink); box-shadow: 0 12px 30px -12px rgb(0 0 0 / 0.55); }
+.incoming__who { font-weight: 600; overflow-wrap: anywhere; }
+.incoming__what { color: var(--color-paper-mute); }
+.incoming__err { color: var(--color-paper); text-decoration: underline; }
+.incoming__actions { display: flex; gap: var(--space-xs); margin-top: var(--space-2xs); }
+.incoming__accept { background: var(--color-paper); color: var(--color-ink); border-color: var(--color-paper); }
+.incoming__accept:hover { background: var(--color-paper-2); }
+.incoming__decline { background: transparent; color: var(--color-paper); border-color: var(--color-paper); }
+.incoming__decline:hover { background: color-mix(in srgb, var(--color-paper) 15%, transparent); }
+@media (prefers-reduced-motion: no-preference) { .incoming__card { animation: toast-in 320ms var(--ease-out) both; } }

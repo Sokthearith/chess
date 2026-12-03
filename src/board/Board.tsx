@@ -34,6 +34,8 @@ export interface BoardProps {
   premove?: { from: Square; to: Square } | null
   /** Right-click or Escape drops the queued premove. */
   onCancelPremove?: () => void
+  /** A tap or drop on a square the selected piece cannot reach. The piece shudders. */
+  onIllegal?: (square: Square) => void
 }
 
 export interface BoardArrow {
@@ -164,6 +166,7 @@ export function Board({
   mover,
   premove = null,
   onCancelPremove,
+  onIllegal,
 }: BoardProps) {
   const side = mover ?? position.turn
   const gridRef = useRef<HTMLDivElement>(null)
@@ -177,6 +180,13 @@ export function Board({
   /** Touch: the square a long press picked as an arrow's start. */
   const [penFrom, setPenFrom] = useState<Square | null>(null)
   const longPress = useRef<{ timer: number; x: number; y: number } | null>(null)
+  /** The square whose piece just refused an illegal move, keyed so a repeat restarts the shudder. */
+  const [nope, setNope] = useState<{ square: Square; key: number } | null>(null)
+  const refuse = (from: Square, to: Square) => {
+    if (!onIllegal) return
+    onIllegal(to)
+    setNope({ square: from, key: Date.now() })
+  }
   useEffect(() => {
     setDrawn(NO_DRAWINGS)
     setPen(null)
@@ -275,6 +285,7 @@ export function Board({
         onSelect(square)
         return
       }
+      refuse(selected, square)
       onSelect(null)
       return
     }
@@ -367,7 +378,10 @@ export function Board({
       dropped.current = target
       if (!move({ from: d.from, to: target })) dropped.current = null
     }
-    else if (target && target !== d.from) onSelect(null)
+    else if (target && target !== d.from) {
+      refuse(d.from, target)
+      onSelect(null)
+    }
   }
   const onPointerCancel = () => {
     cancelLongPress()
@@ -477,6 +491,7 @@ export function Board({
                 isSel ? 'sq--selected' : '',
                 premove && (premove.from === square || premove.to === square) ? 'sq--premove' : '',
                 isCheck ? 'sq--check' : '',
+                nope?.square === square ? 'sq--nope' : '',
                 penFrom === square ? 'sq--pen' : '',
                 t ? (t.capture ? 'sq--capture' : 'sq--target') : '',
               ]

@@ -22,6 +22,23 @@ import { DrawHint } from '../components/DrawHint'
 import { SaveToggle } from '../components/SaveToggle'
 import { pgnFromParsed } from '../analysis/pgn'
 import { useLocation } from 'react-router-dom'
+import { ShortcutSheet } from '../components/ShortcutSheet'
+import { awardReview } from '../learn/play'
+import { ReviewRetry, retryPlies } from './ReviewRetry'
+
+/** The moves worth jumping to: your slips, and your best ideas. */
+const KEY_MOMENTS: Judgement[] = ['blunder', 'miss', 'mistake', 'inaccuracy', 'brilliant', 'great']
+
+const REVIEW_KEYS: [string, string][] = [
+  ['← / →', 'Previous / next move (through your variation when one is open)'],
+  ['Shift + ← / →', 'Previous / next key moment: your mistakes and your best moves'],
+  ['Home / End', 'Start / end of the game'],
+  ['F', 'Flip the board'],
+  ['Esc', 'Leave your variation, back to the game'],
+  ['Move a piece', 'Explore a variation; Stockfish grades it'],
+  ['Right-click / long press', 'Mark a square; drag to draw an arrow'],
+  ['?', 'Show these keys'],
+]
 
 /** Grades loud enough to hear. Excellent and good stay quiet so a clean game is not a chorus. */
 const GRADE_SOUND: Partial<Record<Judgement, SoundKind>> = {
@@ -151,6 +168,7 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
   const [selected, setSelected] = useState<Square | null>(null)
   const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square } | null>(null)
   const [showBest, setShowBest] = useState(readBestPref)
+  const [retrying, setRetrying] = useState(false)
 
   const clearHand = () => {
     setSelected(null)
@@ -271,9 +289,19 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
   }, [grade?.judgement, fen]) // eslint-disable-line react-hooks/exhaustive-deps
   const prevStatus = useRef(review.status)
   useEffect(() => {
-    if (prevStatus.current === 'running' && review.status === 'done') play('done')
+    if (prevStatus.current === 'running' && review.status === 'done') {
+      play('done')
+      awardReview(gameKey)
+    }
     prevStatus.current = review.status
   }, [review.status])
+
+  // ---- key moments: the bottom side's slips and best moves, in game order (flip to see the other player's)
+  const keyPlies = useMemo(() => graded.flatMap((g, i) => (g && g.color === orientation && KEY_MOMENTS.includes(g.judgement) ? [i + 1] : [])), [graded, orientation])
+  const here = variation ? variation.base : ply
+  const prevKey = [...keyPlies].reverse().find((p) => p < here)
+  const nextKey = keyPlies.find((p) => p > here)
+  const mistakes = useMemo(() => (review.status === 'done' ? retryPlies(graded, orientation).length : 0), [graded, orientation, review.status])
 
   // Arrow keys belong to the board's cursor only when the board was reached by keyboard.
   // Chrome marks any focused element :focus-visible once a key is pressed, so track the modality ourselves.
@@ -296,10 +324,13 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
-      if (t?.closest('input, textarea, select, [role="dialog"]')) return
+      if (retrying || t?.closest('input, textarea, select, dialog, [role="dialog"]')) return
       if (t?.closest('[role="grid"]') && keyboardModality.current) return
       let handled = true
-      if (e.key === 'ArrowLeft') {
+      if (e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        const to = e.key === 'ArrowLeft' ? prevKey : nextKey
+        if (to !== undefined) seek(to)
+      } else if (e.key === 'ArrowLeft') {
         if (variation) {
           if (at > 0) setAt(at - 1)
           else exitVariation()
@@ -322,7 +353,7 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
-  }, [ply, seek, total, variation, at, exitVariation, selected])
+  }, [ply, seek, total, variation, at, exitVariation, selected, prevKey, nextKey, retrying])
 
   // ---- arrows
   const arrows: BoardArrow[] = []
@@ -389,6 +420,11 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
           ? 'engine failed to load'
           : 'waiting'
 
+  // One bar for both passes: the scan fills four fifths, the deeper check the rest.
+  const fraction = review.phase === 'verify' ? 0.8 + 0.2 * (review.toVerify ? review.verified / review.toVerify : 1) : review.total ? (0.8 * review.done) / review.total : 0
+
+  if (retrying) return <ReviewRetry gameKey={gameKey} fens={fens} moves={moves} graded={graded} side={orientation} onClose={() => setRetrying(false)} />
+
   return (
     <>
       <Nav />
@@ -402,6 +438,11 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
 
           <div className="play__main">
             <div className="board-stage">
+              {review.status === 'running' ? (
+                <div className="review-bar" role="progressbar" aria-label="Review progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction * 100)}>
+                  <span style={{ transform: `scaleX(${fraction})` }} />
+                </div>
+              ) : null}
               <Board
                 position={position}
                 orientation={orientation}
@@ -475,6 +516,17 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
               <button type="button" className="btn btn--quiet btn--sm" onClick={() => seek(total - 1)} disabled={!variation && ply >= total - 1} aria-label="End">
                 &gt;|
               </button>
+              <button type="button" className="btn btn--quiet btn--sm" onClick={() => prevKey !== undefined && seek(prevKey)} disabled={prevKey === undefined} title="Shift + ←">
+                Prev key move
+              </button>
+              <button type="button" className="btn btn--quiet btn--sm" onClick={() => nextKey !== undefined && seek(nextKey)} disabled={nextKey === undefined} title="Shift + →">
+                Next key move
+              </button>
+              {mistakes ? (
+                <button type="button" className="btn btn--sm" onClick={() => setRetrying(true)}>
+                  Retry your mistakes ({mistakes})
+                </button>
+              ) : null}
               <button type="button" className="btn btn--quiet btn--sm" onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}>
                 Flip
               </button>
@@ -482,6 +534,7 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
                 Best move — {showBest ? 'on' : 'off'}
               </button>
               <SaveToggle game={saveInfo} />
+              <ShortcutSheet keys={REVIEW_KEYS} />
               {external ? (
                 <a className="btn btn--quiet btn--sm" href={external.href} target="_blank" rel="noreferrer">
                   {external.label}

@@ -1,13 +1,16 @@
 import { randomBytes } from 'node:crypto'
 import type { WebSocket } from 'ws'
 import { RateLimiter, type Identity } from './auth.ts'
-import { chatOf, gameById, liveGames, purgeChat, userById } from './db.ts'
+import { filterChat } from './chat-filter.ts'
+import { allBlocks, allFollows, chatOf, gameById, liveGames, logMod, markedIds, purgeChat, setMute, userById, userByName } from './db.ts'
 import { GameRoom, playerInfo, viewOfRow, type Conn, type RoomHost } from './game.ts'
 import { PROVISIONAL_RD } from './glicko.ts'
 import {
   SPEEDS,
   timeControl,
   type ClientMessage,
+  type FollowEntry,
+  type IncomingChallenge,
   type LiveGameSummary,
   type OnlineTimeControl,
   type PlayerInfo,
@@ -26,10 +29,15 @@ const ID_CHARS = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const ID_RE = /^[A-Za-z0-9]{1,16}$/
 const ENDED_KEEP_MS = 10 * 60_000
 const CHALLENGE_KEEP_MS = 30 * 60_000
+/** A challenge sent to one player waits this long for an answer. */
+const DIRECT_KEEP_MS = 3 * 60_000
 /** How often players in a live game get a lag probe. */
 const LAG_PROBE_MS = 3000
 /** Replies slower than this are a stall, not lag: ignored. */
 const LAG_SAMPLE_MAX = 5000
+/** Filtered words: this many in a day earns an automatic mute of AUTO_MUTE_MS. */
+const FILTER_HITS_TO_MUTE = 3
+const AUTO_MUTE_MS = 24 * 3600_000
 
 function newId(len = 8): string {
   const bytes = randomBytes(len)
@@ -50,8 +58,19 @@ export function userInfo(identity: Identity): UserInfo {
       return [s, { rating: Math.round(r.rating), rd: Math.round(r.rd), games: r.games, provisional: r.rd > PROVISIONAL_RD }]
     }),
   ) as UserInfo['ratings']
-  return { id: user.id, name: user.username, guest: false, ratings, recovery: !!user.recoveryHash }
+  return {
+    id: user.id,
+    name: user.username,
+    guest: false,
+    ratings,
+    recovery: !!user.recoveryHash,
+    role: user.role,
+    mutedUntil: user.mutedUntil && user.mutedUntil > Date.now() ? user.mutedUntil : null,
+    notice: user.notice,
+  }
 }
+
+const clock = (ms: number) => new Date(ms).toISOString().slice(11, 16) + ' UTC'
 
 export class Hub implements RoomHost {
   conns = new Set<Conn>()
@@ -64,8 +83,21 @@ export class Hub implements RoomHost {
   lobbyTimer: NodeJS.Timeout | null = null
   lagSeq = 0
   lastChatPurge = 0
+  /** user id → the users they have blocked. Loaded at boot, kept in step by the API. */
+  blocks = new Map<string, Set<string>>()
+  /** Users with a fair-play mark: they are paired only with each other. */
+  marked = new Set<string>()
+  /** Recent filtered-word times per player, for automatic mutes. */
+  filterHits = new Map<string, number[]>()
+  /** Guests have no account row, so their mutes live here. */
+  guestMutes = new Map<string, number>()
+  /** follower id → (followed id → their name). Loaded at boot, kept in step by the API. */
+  follows = new Map<string, Map<string, string>>()
 
   constructor() {
+    for (const b of allBlocks()) this.setBlocked(b.blocker, b.blocked, true)
+    for (const id of markedIds()) this.marked.add(id)
+    for (const f of allFollows()) this.setFollowing(f.follower, f.followee, f.name, true)
     for (const row of liveGames()) {
       const room = GameRoom.restore(row, this)
       if (!room) continue
@@ -101,6 +133,9 @@ export class Hub implements RoomHost {
     conn.send({ t: 'seeking', seek: seek?.info ?? null })
     const live = this.liveByUser.get(identity.id)
     if (live) conn.send({ t: 'start', id: live, resume: true })
+    for (const room of this.rooms.values()) {
+      if (room.status === 'waiting' && room.target?.id === identity.id) conn.send({ t: 'challenge.incoming', challenge: this.incomingOf(room) })
+    }
 
     ws.on('pong', () => (conn.alive = true))
     ws.on('message', (data, isBinary) => {
@@ -127,7 +162,13 @@ export class Hub implements RoomHost {
   disconnect(conn: Conn) {
     this.conns.delete(conn)
     for (const id of [...conn.watching]) this.rooms.get(id)?.leave(conn)
-    if (!this.isOnline(conn.identity.id)) this.cancelSeek(conn.identity.id)
+    if (!this.isOnline(conn.identity.id)) {
+      this.cancelSeek(conn.identity.id)
+      // A challenge sent to someone is withdrawn when its sender leaves.
+      for (const room of [...this.rooms.values()]) {
+        if (room.status === 'waiting' && room.target && room.creator?.id === conn.identity.id) this.closeChallenge(room)
+      }
+    }
     this.lobbyChanged()
   }
 
@@ -185,6 +226,106 @@ export class Hub implements RoomHost {
     for (const c of this.conns) if (c.identity.id === userId) c.send(msg)
   }
 
+  /** Send fresh account details to every tab of a user (after a mod action, a mute). */
+  refreshUser(userId: string) {
+    const user = userById(userId)
+    if (user) this.toUser(userId, { t: 'hello', user: userInfo({ id: user.id, name: user.username, guest: false }) })
+  }
+
+  /* -------------------------------------------------------- blocks, marks */
+
+  setBlocked(blocker: string, blocked: string, on: boolean) {
+    let set = this.blocks.get(blocker)
+    if (on) {
+      if (!set) this.blocks.set(blocker, (set = new Set()))
+      set.add(blocked)
+    } else set?.delete(blocked)
+    this.lobbyChanged()
+  }
+
+  /** A block in either direction keeps two players apart. */
+  blockedPair(a: string, b: string): boolean {
+    return !!this.blocks.get(a)?.has(b) || !!this.blocks.get(b)?.has(a)
+  }
+
+  chatHidden(fromId: string, toId: string): boolean {
+    return fromId !== toId && this.blockedPair(fromId, toId)
+  }
+
+  isMarked(userId: string): boolean {
+    return this.marked.has(userId)
+  }
+
+  setMarked(userId: string, on: boolean) {
+    if (on) this.marked.add(userId)
+    else this.marked.delete(userId)
+    this.lobbyChanged()
+  }
+
+  setFollowing(follower: string, followee: string, name: string, on: boolean) {
+    let map = this.follows.get(follower)
+    if (on) {
+      if (!map) this.follows.set(follower, (map = new Map()))
+      map.set(followee, name)
+    } else map?.delete(followee)
+    this.lobbyChanged()
+  }
+
+  isFollowing(follower: string, followee: string): boolean {
+    return !!this.follows.get(follower)?.has(followee)
+  }
+
+  /** The people this user follows: online and playing first, then by name. */
+  followingOf(userId: string): FollowEntry[] {
+    const map = this.follows.get(userId)
+    if (!map) return []
+    const list: FollowEntry[] = [...map].map(([id, name]) => ({ name, online: this.isOnline(id), playing: this.liveByUser.get(id) ?? null }))
+    const weight = (f: FollowEntry) => (f.playing ? 0 : f.online ? 1 : 2)
+    return list.sort((a, b) => weight(a) - weight(b) || a.name.localeCompare(b.name))
+  }
+
+  /** Whether two players may be paired: no block between them, and the same fair-play pool. */
+  canMeet(a: string, b: string): boolean {
+    return !this.blockedPair(a, b) && this.isMarked(a) === this.isMarked(b)
+  }
+
+  /** A closed account: drop its seek, resign its live game and close its tabs. */
+  closeAccount(userId: string) {
+    this.cancelSeek(userId)
+    const live = this.liveByUser.get(userId)
+    const room = live ? this.rooms.get(live) : null
+    const side = room?.sideOf(userId)
+    if (room && side && room.status === 'live') room.end({ winner: side === 'w' ? 'b' : 'w', reason: room.moves.length < 2 ? 'aborted' : 'resignation' })
+    this.kickUser(userId)
+  }
+
+  /** Why this person may not chat right now, or null. */
+  muteOf(identity: Identity): string | null {
+    const until = identity.guest ? this.guestMutes.get(identity.id) : userById(identity.id)?.mutedUntil
+    return until && until > Date.now() ? `You are muted until ${clock(until)}.` : null
+  }
+
+  /** Mask filtered words; enough of them in a day mutes the writer for a day. */
+  filter(identity: Identity, text: string): string {
+    const { text: clean, hits } = filterChat(text)
+    if (!hits) return clean
+    const now = Date.now()
+    const recent = (this.filterHits.get(identity.id) ?? []).filter((t) => now - t < 24 * 3600_000)
+    for (let i = 0; i < hits; i++) recent.push(now)
+    this.filterHits.set(identity.id, recent)
+    if (recent.length >= FILTER_HITS_TO_MUTE) {
+      this.filterHits.delete(identity.id)
+      const until = now + AUTO_MUTE_MS
+      if (identity.guest) this.guestMutes.set(identity.id, until)
+      else {
+        setMute(identity.id, until)
+        logMod('system', identity.id, 'mute-24h', 'Automatic: filtered words in chat')
+        this.refreshUser(identity.id)
+      }
+    }
+    return clean
+  }
+
   /* ------------------------------------------------------------- dispatch */
 
   handle(conn: Conn, msg: ClientMessage) {
@@ -200,7 +341,7 @@ export class Hub implements RoomHost {
         return this.lagReply(conn, Number(msg.n))
       case 'lobby.sub':
         conn.lobby = true
-        return conn.send(this.lobbyMessage())
+        return conn.send(this.lobbyFor(conn, this.lobbyMessage()))
       case 'lobby.unsub':
         conn.lobby = false
         return
@@ -212,19 +353,19 @@ export class Hub implements RoomHost {
       case 'seek.accept':
         return fail(this.acceptSeek(conn.identity, String(msg.id)))
       case 'challenge':
-        return fail(this.challenge(conn, String(msg.tc), Boolean(msg.rated), msg.color))
+        return fail(this.challenge(conn, String(msg.tc), Boolean(msg.rated), msg.color, typeof msg.to === 'string' ? msg.to : undefined))
+      case 'challenge.decline': {
+        const room = roomFor(msg.id)
+        if (room && room.status === 'waiting' && room.target?.id === conn.identity.id) this.closeChallenge(room, true)
+        return
+      }
       case 'challenge.accept': {
         const room = roomFor(msg.id)
         return fail(room ? this.acceptChallenge(conn.identity, room) : 'That challenge has gone.', msg.id)
       }
       case 'challenge.cancel': {
         const room = roomFor(msg.id)
-        if (room && room.status === 'waiting' && room.creator?.id === conn.identity.id) {
-          room.status = 'ended'
-          room.result = { winner: null, reason: 'aborted' }
-          room.broadcast()
-          this.rooms.delete(room.id)
-        }
+        if (room && room.status === 'waiting' && room.creator?.id === conn.identity.id) this.closeChallenge(room)
         return
       }
       case 'watch': {
@@ -234,7 +375,9 @@ export class Hub implements RoomHost {
         const row = gameById(msg.id)
         if (row && row.status === 'ended') {
           conn.send({ t: 'game', game: viewOfRow(row, conn.identity.id) })
-          const lines = chatOf(row.id, 200).map((c) => ({ from: c.name, side: c.side, text: c.text, at: c.at }))
+          const lines = chatOf(row.id, 200)
+            .filter((c) => !this.chatHidden(c.userId, conn.identity.id))
+            .map((c) => ({ from: c.name, side: c.side, text: c.text, at: c.at }))
           return conn.send({ t: 'chat.history', id: row.id, lines })
         }
         return conn.send({ t: 'gone', id: msg.id })
@@ -260,7 +403,10 @@ export class Hub implements RoomHost {
         const room = roomFor(msg.id)
         if (!room) return
         if (!this.chatLimit.take(conn.identity.id)) return fail('Slow down a little.', msg.id)
-        return fail(room.say(conn, String(msg.text)), msg.id)
+        const muted = this.muteOf(conn.identity)
+        if (muted) return fail(muted, msg.id)
+        if (!room.sideOf(conn.identity.id)) return fail('Only the players can chat in a game.', msg.id)
+        return fail(room.say(conn, this.filter(conn.identity, String(msg.text ?? ''))), msg.id)
       }
     }
   }
@@ -301,6 +447,8 @@ export class Hub implements RoomHost {
     if (!s) return 'That seek has gone: someone else took it.'
     if (s.identity.id === identity.id) return 'That is your own seek.'
     if (s.info.rated && identity.guest) return 'Sign in to play rated games.'
+    if (this.blockedPair(s.identity.id, identity.id)) return 'You cannot play this player.'
+    if (!this.canMeet(s.identity.id, identity.id)) return 'That seek has gone: someone else took it.'
     const busy = this.busy(identity)
     if (busy) return busy
     this.pair(s, identity)
@@ -323,6 +471,7 @@ export class Hub implements RoomHost {
         const b = list[j]
         if (used.has(b.info.id) || a.identity.id === b.identity.id) continue
         if (a.info.tc !== b.info.tc || a.info.rated !== b.info.rated) continue
+        if (!this.canMeet(a.identity.id, b.identity.id)) continue
         if (a.info.rated) {
           const gap = Math.abs((a.info.by.rating ?? 1500) - (b.info.by.rating ?? 1500))
           if (gap > Math.max(window(a), window(b))) continue
@@ -345,26 +494,62 @@ export class Hub implements RoomHost {
 
   /* ----------------------------------------------------------- challenges */
 
-  challenge(conn: Conn, tcId: string, rated: boolean, color: unknown): string | null {
+  challenge(conn: Conn, tcId: string, rated: boolean, color: unknown, to?: string): string | null {
     const tc = timeControl(tcId)
     if (!tc) return 'Unknown time control.'
     if (rated && conn.identity.guest) return 'Sign in to play rated games.'
     const busy = this.busy(conn.identity)
     if (busy) return busy
     const choice = color === 'w' || color === 'b' ? color : 'random'
+    let target: Identity | null = null
+    if (to !== undefined) {
+      if (conn.identity.guest) return 'Sign in to challenge a player.'
+      const user = userByName(to)
+      if (!user || user.bannedAt) return 'No player by that name.'
+      if (user.id === conn.identity.id) return 'You cannot challenge yourself.'
+      if (this.blockedPair(user.id, conn.identity.id)) return 'You cannot challenge this player.'
+      if (!this.isOnline(user.id)) return `${user.username} is not online right now.`
+      if (this.liveByUser.has(user.id)) return `${user.username} is playing a game right now.`
+      target = { id: user.id, name: user.username, guest: false }
+      // One open direct challenge per sender: a new one replaces the last.
+      for (const room of [...this.rooms.values()]) {
+        if (room.status === 'waiting' && room.target && room.creator?.id === conn.identity.id) this.closeChallenge(room)
+      }
+    }
     const room = GameRoom.challenge(this.freshId(), tc, rated, conn.identity, choice, this)
+    room.target = target
     this.rooms.set(room.id, room)
     conn.send({ t: 'challenge.created', id: room.id })
+    if (target) this.toUser(target.id, { t: 'challenge.incoming', challenge: this.incomingOf(room) })
     return null
+  }
+
+  incomingOf(room: GameRoom): IncomingChallenge {
+    return { id: room.id, from: room.creator!, tc: room.tc.id, rated: room.rated, color: room.colorChoice }
+  }
+
+  /** End a waiting challenge (cancelled, declined or expired) and clear it from the target's screen. */
+  closeChallenge(room: GameRoom, declined = false) {
+    if (room.status !== 'waiting') return
+    room.status = 'ended'
+    room.declined = declined
+    room.result = { winner: null, reason: 'aborted' }
+    room.broadcast()
+    if (room.target) this.toUser(room.target.id, { t: 'challenge.gone', id: room.id })
+    // Keep a declined one a moment so the sender's page can say so.
+    if (declined) setTimeout(() => this.rooms.delete(room.id), 60_000).unref()
+    else this.rooms.delete(room.id)
   }
 
   acceptChallenge(identity: Identity, room: GameRoom): string | null {
     if (room.status !== 'waiting' || !room.creator) return 'That challenge has already been taken.'
     if (room.creator.id === identity.id) return 'Send the link to a friend: you cannot accept your own challenge.'
+    if (room.target && room.target.id !== identity.id) return `This challenge is for ${room.target.name}.`
     if (room.rated && identity.guest) return 'This challenge is rated: sign in to accept it.'
     const busy = this.busy(identity)
     if (busy) return busy
     const creator = identityOf(room.creator)
+    if (this.blockedPair(creator.id, identity.id)) return 'You cannot play this player.'
     if (!this.isOnline(creator.id)) return 'The player who made this challenge has left.'
     if (this.liveByUser.has(creator.id)) return 'The player who made this challenge is in another game.'
     room.start(creator, identity, room.colorChoice)
@@ -374,6 +559,7 @@ export class Hub implements RoomHost {
   /* --------------------------------------------------------- room events */
 
   started(room: GameRoom) {
+    if (room.target) this.toUser(room.target.id, { t: 'challenge.gone', id: room.id })
     for (const p of [room.white!, room.black!]) {
       this.liveByUser.set(p.id, room.id)
       this.cancelSeek(p.id)
@@ -395,6 +581,7 @@ export class Hub implements RoomHost {
 
   rematch(room: GameRoom): GameRoom | null {
     if (this.liveByUser.has(room.white!.id) || this.liveByUser.has(room.black!.id)) return null
+    if (this.blockedPair(room.white!.id, room.black!.id)) return null
     const next = new GameRoom(this.freshId(), room.tc, room.rated, this)
     this.rooms.set(next.id, next)
     next.start(identityOf(room.black!), identityOf(room.white!), 'w')
@@ -418,12 +605,7 @@ export class Hub implements RoomHost {
     }
     for (const [id, room] of this.rooms) {
       if (room.status === 'ended' && now - room.endedAt > ENDED_KEEP_MS && room.watchers.size === 0) this.rooms.delete(id)
-      if (room.status === 'waiting' && now - room.createdAt > CHALLENGE_KEEP_MS) {
-        room.status = 'ended'
-        room.result = { winner: null, reason: 'aborted' }
-        room.broadcast()
-        this.rooms.delete(id)
-      }
+      if (room.status === 'waiting' && now - room.createdAt > (room.target ? DIRECT_KEEP_MS : CHALLENGE_KEEP_MS)) this.closeChallenge(room)
     }
   }
 
@@ -434,11 +616,20 @@ export class Hub implements RoomHost {
     this.lobbyTimer = setTimeout(() => {
       this.lobbyTimer = null
       const msg = this.lobbyMessage()
-      for (const c of this.conns) if (c.lobby) c.send(msg)
+      for (const c of this.conns) if (c.lobby) c.send(this.lobbyFor(c, msg))
     }, 400)
   }
 
-  lobbyMessage(): ServerMessage {
+  /** The lobby as one person sees it: seeks from players they cannot meet are left out. */
+  lobbyFor(conn: Conn, msg: Extract<ServerMessage, { t: 'lobby' }>): ServerMessage {
+    const me = conn.identity.id
+    const following = this.follows.get(me)?.size ? this.followingOf(me) : undefined
+    const hasBlocks = this.blocks.has(me) || [...this.blocks.values()].some((set) => set.has(me))
+    const seeks = !hasBlocks && !this.isMarked(me) && this.marked.size === 0 ? msg.seeks : msg.seeks.filter((s) => s.by.id === me || this.canMeet(me, s.by.id))
+    return following || seeks !== msg.seeks ? { ...msg, seeks, following } : msg
+  }
+
+  lobbyMessage(): Extract<ServerMessage, { t: 'lobby' }> {
     const seeks = [...this.seeks.values()].map((s) => s.info).sort((a, b) => a.createdAt - b.createdAt).slice(0, 60)
     const games: LiveGameSummary[] = []
     for (const r of this.rooms.values()) {

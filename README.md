@@ -97,15 +97,15 @@ Reviews are cached in `sessionStorage` for the tab (under a `v3` key, so older r
 ## Learn
 
 - **Roadmap** (`/learn/roadmap`): every lesson, puzzle set, drill and opening in the order a new player should meet them, in four stages (Foundations, Club player, Patterns and plans, Advanced; `src/learn/roadmap.ts`). Nothing is locked; completion is read from the progress each trainer already keeps.
-- **Lessons** (`/learn/lessons/:id`): eleven guided lessons in `src/learn/lessons.ts`, from how the pawn moves to the Greek gift. Each step is a position and a task; the tactical steps were checked with Stockfish 19 so the solution is the best move and every accepted alternative is as good.
+- **Lessons** (`/learn/lessons/:id`): thirteen lessons in `src/learn/lessons.ts`, from how the pawn moves to Légal’s mate. Each one runs learn → try → solo → drill → check (`src/learn/lessonPlan.ts`, DESIGN.md §18): a demo with arrows, guided tries with a three-rung hint ladder, solo positions with no help, real lichess puzzles on the same theme, and a mixed check with earlier lessons. A wrong move shows the punishing reply on the board (authored, or from Stockfish). Steps earn 0–3 stars, and missed positions become review cards (`/learn/review`, Leitner boxes at 1/3/7/16/35 days, `src/learn/review.ts`). The positions were checked with Stockfish 19 so the solution is the best move and every accepted alternative is as good.
 - **Puzzles** (`/learn/puzzles`): 1,959 positions from the [lichess puzzle database](https://database.lichess.org/#puzzles) (CC0), chosen for popularity ≥ 88, ≥ 800 plays and a settled rating, spread over ratings 600–2700, 28 motifs, six endgame types and 19 openings (`src/learn/puzzles.json`, a lazy ~95 kB gzipped chunk). Your puzzle rating moves by Elo against each puzzle's rating; any mating move is accepted on the last move.
 - **Openings** (`/learn/openings/:id`): fourteen main lines in `src/learn/openings.ts`, each move with its reason. Learn mode shows the move as an arrow; practice mode asks for it from memory.
 - **Middlegame** (`/learn/middlegame`): the motifs in `src/learn/motifs.ts`, each explained and trained on puzzles tagged with it.
 - **Endgames** (`/learn/endgames/:id`): fourteen positions in `src/learn/endgames.ts` played out against Stockfish at depth 18, with a goal (mate, promote safely, or hold the draw for N moves). Each was checked with Stockfish (depth 24 to 28) to be the win or draw it claims; the one exception is bishop and knight against king, a known theoretical win that the engine scores only as +1.6 without tablebases.
 
-`npm run check:learn` replays every opening line, lesson step and endgame FEN through chess.js and checks every id the roadmap points at.
+`npm run check:learn` replays every opening line, lesson step (with its alternatives and explained wrong moves) and endgame FEN through chess.js, checks the lesson ladder (learn step first, a hint on every try and solo step, a big enough puzzle pool for every drill) and checks every id the roadmap points at, with lessons in the same order as `LESSONS`.
 
-Progress (puzzle rating, streaks, lessons, drills) lives in `localStorage` under `oukplay.learn.v1`.
+Progress (puzzle rating, streaks, lessons and their stars, drills) lives in `localStorage` under `oukplay.learn.v1`; the review queue under `oukplay.review.v1`.
 
 ## Sound and motion
 
