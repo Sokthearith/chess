@@ -5,6 +5,7 @@ import { Badge, type BadgeKind } from './Badge'
 import { diffPositions, type Motion } from './motion'
 import { Piece } from './Piece'
 import { PIECE_NAMES } from './pieces'
+import { OUK_NAMES } from './oukPieces'
 import { PromotionChooser } from './PromotionChooser'
 import { getSettings } from '../settings/useSettings'
 
@@ -38,6 +39,8 @@ export interface BoardProps {
   onIllegal?: (square: Square) => void
   /** Editor mode: every tap (or Enter) on a square goes here, and pieces are not picked up or moved. */
   onSquareTap?: (square: Square) => void
+  /** Ouk Chatrang draws and names its own pieces. */
+  variant?: 'chess' | 'ouk'
 }
 
 export interface BoardArrow {
@@ -139,9 +142,10 @@ interface DragState {
   moved: boolean
 }
 
-function describe(square: Square, piece: PieceOn | null): string {
+function describe(square: Square, piece: PieceOn | null, ouk: boolean): string {
   if (!piece) return `${square}, empty`
-  return `${square}, ${piece.color === 'w' ? 'white' : 'black'} ${PIECE_NAMES[piece.type]}`
+  const name = ouk ? (piece.promoted ? 'promoted fish' : OUK_NAMES[piece.type]) : PIECE_NAMES[piece.type]
+  return `${square}, ${piece.color === 'w' ? 'white' : 'black'} ${name}`
 }
 
 /**
@@ -170,7 +174,9 @@ export function Board({
   onCancelPremove,
   onIllegal,
   onSquareTap,
+  variant = 'chess',
 }: BoardProps) {
+  const ouk = variant === 'ouk'
   const side = mover ?? position.turn
   const gridRef = useRef<HTMLDivElement>(null)
   const helpId = useId()
@@ -534,7 +540,7 @@ export function Board({
                   data-square={square}
                   className={cls}
                   tabIndex={isCursor ? 0 : -1}
-                  aria-label={describe(square, piece)}
+                  aria-label={describe(square, piece, ouk)}
                   aria-selected={isSel || undefined}
                   aria-disabled={!interactive || undefined}
                   onPointerDown={(e) => onPointerDown(e, square)}
@@ -543,12 +549,14 @@ export function Board({
                   {drawn.squares[square] ? <span className={`sq__paint sq__paint--${drawn.squares[square]}`} aria-hidden="true" /> : null}
                   {fi === 0 ? <span className="sq__coord sq__coord--rank">{rank}</span> : null}
                   {ri === 7 ? <span className="sq__coord sq__coord--file">{file}</span> : null}
-                  {ghost ? <Piece key={`g${motion!.id}`} type={ghost.type} color={ghost.color} className="piece--ghost" /> : null}
+                  {ghost ? <Piece key={`g${motion!.id}`} type={ghost.type} color={ghost.color} ouk={ouk} promoted={ghost.promoted} className="piece--ghost" /> : null}
                   {piece ? (
                     <Piece
                       key={slide || appears ? `m${motion!.id}` : 'still'}
                       type={piece.type}
                       color={piece.color}
+                      ouk={ouk}
+                      promoted={piece.promoted}
                       className={pieceClass}
                       style={pieceStyle}
                     />

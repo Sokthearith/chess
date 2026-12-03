@@ -11,12 +11,15 @@ import { MoveList } from '../components/MoveList'
 import { Nav } from '../components/Nav'
 import { formatEvaluation } from '../engine'
 import { useEngine } from '../engine/useEngine'
-import { START_FEN, positionFromFen, positionProblem, resultOf } from '../game/rules'
+import { START_FEN, positionProblem, resultOf } from '../game/rules'
 import { moveNumberOf, pgnMovetext, setupHeaders } from '../game/fen'
 import type { Color } from '../game/types'
 import { useClock } from '../game/useClock'
 import { LEVELS, levelOf, useComputer } from '../game/useComputer'
 import { useGame } from '../game/useGame'
+import { chessRules, type Rules } from '../game/variants'
+import { useOukRules } from '../game/ouk/load'
+import { countMovesLeft } from '../game/ouk/core'
 import { TIME_CONTROLS, hasSavedConfig, readConfig, saveConfig, type PlayConfig } from '../game/playConfig'
 import { moveSound, play } from '../sound/sounds'
 import { storePgn } from '../analysis/library'
@@ -30,6 +33,9 @@ const PLAY_KEYS: [string, string][] = [
   ['Enter / Space', 'On the board: pick a piece up, put it down'],
   ['Esc', 'On the board: drop the piece, clear drawings'],
   ['← / →', 'Off the board: step back and forward through the moves'],
+  ['H', 'Hint: show the best move (vs the computer)'],
+  ['F', 'Flip the board'],
+  ['R', 'Rematch, once the game is over'],
   ['Right-click / long press', 'Mark a square; drag to draw an arrow'],
   ['?', 'Show these keys'],
 ]
@@ -57,11 +63,32 @@ function Segmented<T extends string | number>({ label, value, options, onChange 
   )
 }
 
-function Setup({ config, onChange, onStart, returning, startFen, onClearFen }: { config: PlayConfig; onChange: (c: PlayConfig) => void; onStart: () => void; returning: boolean; startFen: string; onClearFen: () => void }) {
+function Setup({
+  config,
+  onChange,
+  onStart,
+  returning,
+  startFen,
+  onClearFen,
+  rules,
+  rulesFailed,
+}: {
+  config: PlayConfig
+  onChange: (c: PlayConfig) => void
+  onStart: () => void
+  returning: boolean
+  startFen: string
+  onClearFen: () => void
+  /** null while Ouk's rules are loading. */
+  rules: Rules | null
+  rulesFailed: boolean
+}) {
   const set = <K extends keyof PlayConfig>(k: K, v: PlayConfig[K]) => onChange({ ...config, [k]: v })
   const level = levelOf(config.level)
-  const custom = startFen !== START_FEN
-  const preview = useMemo(() => positionFromFen(startFen), [startFen])
+  const ouk = config.variant === 'ouk'
+  const custom = !ouk && startFen !== START_FEN
+  const preview = useMemo(() => (rules ?? chessRules).positionFromFen(rules ? startFen : START_FEN), [rules, startFen])
+  const engine = ouk ? 'Fairy-Stockfish' : 'Stockfish'
   const tc = TIME_CONTROLS.find((t) => t.id === config.time) ?? TIME_CONTROLS[0]
   return (
     <>
@@ -69,7 +96,7 @@ function Setup({ config, onChange, onStart, returning, startFen, onClearFen }: {
       <main id="main" className="container play">
         <h1 className="visually-hidden">Play: set up a game</h1>
         <div className="play__frame">
-          <Corner pos="tl" label="New game" value={config.opponent === 'computer' ? `v Stockfish, level ${level.level}` : 'v a friend'} cross />
+          <Corner pos="tl" label={ouk ? 'New Ouk game' : 'New game'} value={config.opponent === 'computer' ? `v ${engine}, level ${level.level}` : 'v a friend'} cross />
           <Corner pos="tr" label="Clock" value={tc.id === 'none' ? 'none' : tc.label} cross />
           <div className="play__main play__main--solo setup__preview">
             <div className="board-stage">
@@ -84,7 +111,8 @@ function Setup({ config, onChange, onStart, returning, startFen, onClearFen }: {
                 onMove={() => false}
                 onPromote={() => {}}
                 onCancelPromotion={() => {}}
-                label={custom ? 'The set-up position' : 'Starting position'}
+                label={custom ? 'The set-up position' : ouk ? 'Ouk Chatrang starting position' : 'Starting position'}
+                variant={rules?.variant ?? 'chess'}
               />
             </div>
           </div>
@@ -115,11 +143,26 @@ function Setup({ config, onChange, onStart, returning, startFen, onClearFen }: {
               Want a human opponent? <Link to="/online">Play online</Link> against anyone, or send a friend a link. Or start from any position: <Link to="/editor">set one up</Link>.
             </p>
             <Segmented
+              label="Game"
+              value={config.variant}
+              onChange={(v) => set('variant', v)}
+              options={[
+                { value: 'chess', label: 'Chess' },
+                { value: 'ouk', label: 'Ouk Chatrang', sub: 'Cambodian chess' },
+              ]}
+            />
+            {ouk ? (
+              <p className="setup__note setup__ouk" role="status">
+                {rulesFailed ? 'The Ouk rules did not load. Check your connection and try again.' : !rules ? 'Loading the Ouk rules…' : 'Fish move one step and become a neang on the sixth rank; the king may leap once like a horse. '}
+                {rules ? <Link to="/learn/ouk">How every piece moves</Link> : null}
+              </p>
+            ) : null}
+            <Segmented
               label="Opponent"
               value={config.opponent}
               onChange={(v) => set('opponent', v)}
               options={[
-                { value: 'computer', label: 'Computer', sub: 'Stockfish, 8 levels' },
+                { value: 'computer', label: 'Computer', sub: `${engine}, 8 levels` },
                 { value: 'friend', label: 'A friend', sub: 'Same device, take turns' },
               ]}
             />
@@ -164,11 +207,17 @@ function Setup({ config, onChange, onStart, returning, startFen, onClearFen }: {
                 ))}
               </div>
             </fieldset>
-            <label className="check">
-              <input type="checkbox" checked={config.showEval} onChange={(e) => set('showEval', e.target.checked)} />
-              <span>Show the evaluation bar while playing</span>
-            </label>
-            <button type="submit" className="btn setup__start">
+            {ouk ? (
+              config.opponent === 'computer' ? (
+                <p className="setup__note mono mono--sm">The Ouk computer thinks on Oukplay's server, so it needs a connection.</p>
+              ) : null
+            ) : (
+              <label className="check">
+                <input type="checkbox" checked={config.showEval} onChange={(e) => set('showEval', e.target.checked)} />
+                <span>Show the evaluation bar while playing</span>
+              </label>
+            )}
+            <button type="submit" className="btn setup__start" disabled={!rules}>
               Start game
             </button>
           </form>
@@ -180,7 +229,7 @@ function Setup({ config, onChange, onStart, returning, startFen, onClearFen }: {
 
 /* ------------------------------------------------------------------- game */
 
-function statusLine(game: ReturnType<typeof useGame>, thinking: boolean): string {
+function statusLine(game: ReturnType<typeof useGame>, thinking: boolean, engine = 'Stockfish'): string {
   const { state, position, isLive } = game
   if (state.result) {
     const r = state.result
@@ -188,7 +237,7 @@ function statusLine(game: ReturnType<typeof useGame>, thinking: boolean): string
     return `Draw by ${r.reason}`
   }
   if (!isLive) return `Viewing ${state.viewPly ? `move ${moveNumberOf(state.viewPly, state.startFen).n}` : 'the start'} — press Back to live to play on`
-  if (thinking) return 'Stockfish is thinking…'
+  if (thinking) return `${engine} is thinking…`
   const side = NAMES[position.turn]
   if (position.checkSquare) return `${side} to move, in check`
   return `${side} to move`
@@ -214,6 +263,8 @@ interface GameProps {
   onSetup: () => void
   /** The position the game starts from: the normal start, or one set up in the editor. */
   startFen: string
+  /** Chess, or Ouk Chatrang. */
+  rules: Rules
 }
 
 /** The result's cause in plain words, for the card. */
@@ -235,15 +286,21 @@ function reasonWords(reason: string, vsComputer: boolean, youLost: boolean, lose
       return 'Not enough pieces left to mate'
     case 'fifty-move rule':
       return 'Fifty moves without a capture or pawn move'
+    case 'counting rule':
+      return 'The count ran out before mate'
     default:
       return reason.charAt(0).toUpperCase() + reason.slice(1)
   }
 }
 
-function Game({ config, you, onRematch, onSetup, startFen }: GameProps) {
+function Game({ config, you, onRematch, onSetup, startFen, rules }: GameProps) {
   const navigate = useNavigate()
-  const game = useGame(startFen, you)
-  const custom = startFen !== START_FEN
+  const game = useGame(startFen, you, rules)
+  const ouk = rules.variant === 'ouk'
+  /** Ouk has no in-browser engine: no evaluation bar, hints or review. */
+  const showEval = config.showEval && !ouk
+  const engine = ouk ? 'Fairy-Stockfish' : 'Stockfish'
+  const custom = startFen !== rules.startFen
   const { state, position } = game
   const vsComputer = config.opponent === 'computer'
   const tc = TIME_CONTROLS.find((t) => t.id === config.time) ?? TIME_CONTROLS[0]
@@ -255,7 +312,7 @@ function Game({ config, you, onRematch, onSetup, startFen }: GameProps) {
     [game],
   )
   const { clock, press, pause } = useClock({ initialMs: Math.max(1, tc.minutes) * 60_000, incrementMs: tc.increment * 1000 }, timed ? onFlag : undefined)
-  const { evaluation, engineName, engineStatus } = useEngine(state.fen, game.isLive && config.showEval)
+  const { evaluation, engineName, engineStatus } = useEngine(state.fen, game.isLive && showEval)
   const { armed, arm, disarm } = useArmed()
   const resultButton = useRef<HTMLButtonElement>(null)
   const startedAt = useRef(Date.now())
@@ -270,16 +327,23 @@ function Game({ config, you, onRematch, onSetup, startFen }: GameProps) {
   const [cardOpen, setCardOpen] = useState(true)
   /** The position a hint was asked for; the arrow goes as soon as anyone moves. */
   const [hintFor, setHintFor] = useState<string | null>(null)
-  const hint = useLiveEval(state.fen, hintFor === state.fen)
+  const hint = useLiveEval(state.fen, hintFor === state.fen && !ouk)
 
   const computerSide: Color | null = vsComputer ? other(you) : null
   const computerToMove = !!computerSide && position.turn === computerSide && game.isLive && !state.result && !state.pendingPromotion
   // The live turn, not the viewed one: the computer only ever moves in the live position.
   const liveTurn: Color = state.fen.split(' ')[1] === 'b' ? 'b' : 'w'
   const computerActive = !!computerSide && liveTurn === computerSide && !state.result
-  const { thinking, fallback } = useComputer(state.fen, computerActive, config.level, (m) => {
-    game.attemptMove(m)
-  })
+  const { thinking, fallback } = useComputer(
+    state.fen,
+    computerActive,
+    config.level,
+    (m) => {
+      game.attemptMove(m)
+    },
+    450,
+    rules,
+  )
 
   // The clock follows the game: it starts on White's first move and stops when the game ends.
   useEffect(() => {
@@ -323,7 +387,8 @@ function Game({ config, you, onRematch, onSetup, startFen }: GameProps) {
 
     if (!vsComputer || !plies) return
     try {
-      storePgn(pgn(), `You v Stockfish level ${level.level}`, 'Played here')
+      // The game library and review are chess only.
+      if (!ouk) storePgn(pgn(), `You v Stockfish level ${level.level}`, 'Played here')
     } catch {
       /* storage refused: the game is still on the board */
     }
@@ -365,6 +430,23 @@ function Game({ config, you, onRematch, onSetup, startFen }: GameProps) {
 
   const inProgress = plies > 0 && !state.result
 
+  // Letter keys (DESIGN.md §19): H hint, F flip, R rematch once it's over. Listed in the Keys sheet.
+  const keyActions = useRef({ hint: () => {}, flip: () => {}, rematch: () => {} })
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      const t = e.target as HTMLElement | null
+      if (t?.closest('dialog, input, textarea, select, [contenteditable="true"]')) return
+      const k = e.key.toLowerCase()
+      const act = k === 'h' ? keyActions.current.hint : k === 'f' ? keyActions.current.flip : k === 'r' ? keyActions.current.rematch : null
+      if (!act) return
+      e.preventDefault()
+      act()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
   const takeback = () => {
     if (!game.isLive || !plies) return
     if (vsComputer) assisted.current = true
@@ -402,16 +484,17 @@ function Game({ config, you, onRematch, onSetup, startFen }: GameProps) {
     game.end({ status: 'draw', winner: null, reason: 'agreement' })
   }
 
-  const nameOf = (c: Color) => (vsComputer ? (c === you ? 'You' : `Stockfish — level ${level.level}`) : NAMES[c])
+  const nameOf = (c: Color) => (vsComputer ? (c === you ? 'You' : `${engine} — level ${level.level}`) : NAMES[c])
   const pgn = () => {
     const r = state.result
     const res = r ? (r.winner === 'w' ? '1-0' : r.winner === 'b' ? '0-1' : '1/2-1/2') : '*'
-    const white = vsComputer ? (you === 'w' ? 'You' : `Stockfish level ${level.level}`) : 'White'
-    const black = vsComputer ? (you === 'b' ? 'You' : `Stockfish level ${level.level}`) : 'Black'
+    const white = vsComputer ? (you === 'w' ? 'You' : `${engine} level ${level.level}`) : 'White'
+    const black = vsComputer ? (you === 'b' ? 'You' : `${engine} level ${level.level}`) : 'Black'
     const moves = pgnMovetext(state.history.map((m) => m.san), startFen)
     const d = new Date()
     const date = `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`
-    return `[Event "Oukplay game"]\n[Date "${date}"]\n[White "${white}"]\n[Black "${black}"]\n[Result "${res}"]\n${setupHeaders(startFen)}\n${moves} ${res}`
+    const variant = ouk ? '[Variant "Cambodian"]\n' : ''
+    return `[Event "Oukplay game"]\n[Date "${date}"]\n[White "${white}"]\n[Black "${black}"]\n[Result "${res}"]\n${variant}${setupHeaders(startFen)}\n${moves} ${res}`
   }
   const review = () => {
     const text = pgn()
@@ -426,7 +509,8 @@ function Game({ config, you, onRematch, onSetup, startFen }: GameProps) {
   const top: Color = other(state.orientation)
   const bottom: Color = state.orientation
   const running = state.result ? null : plies ? liveTurn : null
-  const status = statusLine(game, thinking)
+  const count = ouk && !state.result && game.isLive ? countMovesLeft(state.fen) : null
+  const status = statusLine(game, thinking, engine) + (count !== null ? ` — counting, ${count} ${count === 1 ? 'move' : 'moves'} left to mate` : '')
   const moveNo = moveNumberOf(plies + 1, startFen).n
 
   const result = state.result
@@ -447,7 +531,7 @@ function Game({ config, you, onRematch, onSetup, startFen }: GameProps) {
   const youLost = vsComputer && !!result?.winner && result.winner !== you
   const headline = !result ? '' : result.winner ? (vsComputer ? (youWon ? 'You win' : 'You lost') : `${NAMES[result.winner]} wins`) : 'Draw'
   const loser: Color | null = result?.winner ? other(result.winner) : null
-  const why = result ? `${reasonWords(result.reason, vsComputer, youLost, loser)} on move ${Math.max(1, Math.ceil(plies / 2))}` : ''
+  const why = result ? `${reasonWords(result.reason, vsComputer, youLost, loser)} on move ${moveNumberOf(Math.max(1, plies), startFen).n}` : ''
 
   const yourTurnToPlay = vsComputer && game.canPlay && liveTurn === you && !thinking && !state.pendingPromotion
   const hintShown = hintFor === state.fen
@@ -463,8 +547,45 @@ function Game({ config, you, onRematch, onSetup, startFen }: GameProps) {
     setCelebration(null)
     takeback()
   }
-  const engineLabel = !config.showEval
-    ? 'bar off'
+  keyActions.current = { hint: ouk ? () => {} : askHint, flip: game.flip, rematch: () => (result ? onRematch() : undefined) }
+
+  /**
+   * The result card leads with at most three buttons, picked for how the game
+   * went; everything else is a quiet line of links under them (DESIGN.md §19).
+   * After a mate loss, the kind first move is to take it back.
+   */
+  type CardAction = { key: string; label: string; run: () => void }
+  const canTakeBack = youLost && result?.status === 'checkmate' && plies >= 2
+  const act = {
+    rematch: { key: 'rematch', label: 'Rematch', run: () => onRematch() },
+    easier: { key: 'easier', label: 'Easier', run: () => onRematch(-1) },
+    harder: { key: 'harder', label: 'Harder', run: () => onRematch(1) },
+    takeBack: { key: 'takeback', label: 'Take back last move', run: takebackLoss },
+    review: { key: 'review', label: 'Review game', run: review },
+    viewBoard: { key: 'view', label: 'View board', run: () => setCardOpen(false) },
+    setup: { key: 'setup', label: 'New setup', run: onSetup },
+  } satisfies Record<string, CardAction>
+  const maybe = (ok: boolean, a: CardAction) => (ok ? [a] : [])
+  const lead: CardAction[] = !result
+    ? []
+    : !vsComputer
+      ? [act.rematch, ...maybe(plies > 0 && !ouk, act.review)]
+      : youWon
+        ? [act.rematch, ...maybe(config.level < 8, act.harder), ...maybe(plies > 0 && !ouk, act.review)]
+        : youLost
+          ? [...maybe(canTakeBack, act.takeBack), act.rematch, ...maybe(config.level > 1, act.easier)].slice(0, 3)
+          : [act.rematch, ...maybe(plies > 0 && !ouk, act.review)]
+  const more: CardAction[] = [
+    ...maybe(youLost && plies > 0 && !ouk && !lead.includes(act.review), act.review),
+    ...maybe(youLost && config.level > 1 && !lead.includes(act.easier), act.easier),
+    act.viewBoard,
+    act.setup,
+  ]
+  const mood = !result ? '' : !vsComputer ? (result.winner ? ' result--win' : '') : youWon ? ' result--win' : youLost ? ' result--loss' : ''
+  const engineLabel = ouk
+    ? 'none for Ouk'
+    : !config.showEval
+    ? 'off'
     : engineStatus === 'loading'
       ? `${engineName}, loading`
       : engineStatus === 'failed'
@@ -479,12 +600,17 @@ function Game({ config, you, onRematch, onSetup, startFen }: GameProps) {
       <main id="main" className="container play">
         <h1 className="visually-hidden">Play</h1>
         <div className="play__frame">
-          <Corner pos="tl" label="Move" value={String(moveNo)} cross />
+          <Corner pos="tl" label={ouk ? 'Ouk — move' : 'Move'} value={String(moveNo)} cross />
           <Corner pos="tr" label={vsComputer ? `Level ${level.level}` : 'Clock'} value={timed ? tc.label : 'no clock'} cross />
           <Corner pos="bl" label="Status" value={status} />
-          <Corner pos="br" label="Eval bar" value={fallback && vsComputer ? "engine didn't load — the computer plays random moves" : engineLabel} mute />
+          <Corner
+            pos="br"
+            label={ouk ? 'Computer' : 'Eval bar'}
+            value={fallback && vsComputer ? (ouk ? "server didn't answer — the computer plays random moves" : "engine didn't load — the computer plays random moves") : ouk ? (vsComputer ? 'Fairy-Stockfish, on the server' : 'none') : engineLabel}
+            mute
+          />
 
-          <div className={`play__main${config.showEval ? '' : ' play__main--solo'}`}>
+          <div className={`play__main${showEval ? '' : ' play__main--solo'}`}>
             <div className="board-stage">
               <Board
                 position={position}
@@ -500,11 +626,13 @@ function Game({ config, you, onRematch, onSetup, startFen }: GameProps) {
                 mated={result?.status === 'checkmate' && game.isLive ? position.checkSquare : null}
                 arrows={arrows}
                 onIllegal={() => play('illegal')}
+                variant={rules.variant}
+                label={ouk ? 'Ouk Chatrang board' : undefined}
               />
               {celebration ? <Celebration key={celebration.word + plies} word={celebration.word} tone={celebration.tone} delay={celebration.delay} onDone={() => setCelebration(null)} /> : null}
               {result && cardOpen ? (
                 <div
-                  className={`result${cardDelay ? ' result--late' : ''}`}
+                  className={`result${mood}${cardDelay ? ' result--late' : ''}`}
                   style={cardDelay ? ({ '--card-delay': `${cardDelay}ms` } as CSSProperties) : undefined}
                   role="dialog"
                   aria-labelledby="result-head"
@@ -517,42 +645,25 @@ function Game({ config, you, onRematch, onSetup, startFen }: GameProps) {
                     </p>
                     {pay ? <p className="mono mono--sm result__xp">{pay.note}</p> : null}
                     <div className="result__actions">
-                      <button ref={resultButton} type="button" className="btn" onClick={() => onRematch()}>
-                        Rematch
-                      </button>
-                      {vsComputer && config.level > 1 ? (
-                        <button type="button" className="btn btn--quiet" onClick={() => onRematch(-1)}>
-                          Easier
+                      {lead.map((a, i) => (
+                        <button key={a.key} ref={i === 0 ? resultButton : undefined} type="button" className={`btn${i ? ' btn--quiet' : ''}`} onClick={a.run}>
+                          {a.label}
                         </button>
-                      ) : null}
-                      {vsComputer && config.level < 8 ? (
-                        <button type="button" className="btn btn--quiet" onClick={() => onRematch(1)}>
-                          Harder
-                        </button>
-                      ) : null}
-                      {youLost && result.status === 'checkmate' && plies >= 2 ? (
-                        <button type="button" className="btn btn--quiet" onClick={takebackLoss}>
-                          Take back last move
-                        </button>
-                      ) : null}
-                      {plies ? (
-                        <button type="button" className="btn btn--quiet" onClick={review}>
-                          Review game
-                        </button>
-                      ) : null}
-                      <button type="button" className="btn btn--quiet" onClick={() => setCardOpen(false)}>
-                        View board
-                      </button>
-                      <button type="button" className="btn btn--quiet" onClick={onSetup}>
-                        New setup
-                      </button>
-                      {plies ? <SaveToggle game={{ id: `played:${startedAt.current}`, title: vsComputer ? `You v Stockfish level ${level.level}` : 'White v Black', source: 'Played here', pgn: pgn(), result: result.winner === 'w' ? '1-0' : result.winner === 'b' ? '0-1' : '½-½', date: new Date(startedAt.current).toISOString().slice(0, 10) }} /> : null}
+                      ))}
                     </div>
+                    <p className="result__more mono mono--sm">
+                      {more.map((a) => (
+                        <button key={a.key} type="button" className="link-button" onClick={a.run}>
+                          {a.label}
+                        </button>
+                      ))}
+                      {plies && !ouk ? <SaveToggle game={{ id: `played:${startedAt.current}`, title: vsComputer ? `You v Stockfish level ${level.level}` : 'White v Black', source: 'Played here', pgn: pgn(), result: result.winner === 'w' ? '1-0' : result.winner === 'b' ? '0-1' : '½-½', date: new Date(startedAt.current).toISOString().slice(0, 10) }} /> : null}
+                    </p>
                   </div>
                 </div>
               ) : null}
             </div>
-            {config.showEval ? <EvalBar evaluation={evaluation} orientation={state.orientation} /> : null}
+            {showEval ? <EvalBar evaluation={evaluation} orientation={state.orientation} /> : null}
           </div>
 
           <aside className="play__side" aria-label="Game">
@@ -573,29 +684,33 @@ function Game({ config, you, onRematch, onSetup, startFen }: GameProps) {
                   Show result
                 </button>
               ) : null}
-              {vsComputer ? (
+              {vsComputer && !result && !ouk ? (
                 <button type="button" className="btn btn--quiet btn--sm" onClick={askHint} disabled={!yourTurnToPlay || hintShown} title="Shows Stockfish's best move. A game with a hint earns finish XP only.">
                   {hintLabel}
                 </button>
               ) : null}
-              <button type="button" className="btn btn--quiet btn--sm" onClick={takeback} disabled={!plies || !game.isLive || !!result}>
-                Take back
-              </button>
+              {!result ? (
+                <button type="button" className="btn btn--quiet btn--sm" onClick={takeback} disabled={!plies || !game.isLive}>
+                  Take back
+                </button>
+              ) : null}
               <button type="button" className="btn btn--quiet btn--sm" onClick={game.flip}>
                 Flip
               </button>
-              {!vsComputer ? (
+              {!vsComputer && !result ? (
                 <button type="button" className="btn btn--quiet btn--sm" onClick={offerDraw} disabled={!inProgress} aria-pressed={armed === 'draw' || undefined}>
                   {armed === 'draw' ? 'Confirm draw' : 'Draw'}
                 </button>
               ) : null}
-              <button type="button" className="btn btn--quiet btn--sm" onClick={resign} disabled={!inProgress} aria-pressed={armed === 'resign' || undefined}>
-                {armed === 'resign' ? 'Confirm resign' : 'Resign'}
-              </button>
+              {!result ? (
+                <button type="button" className="btn btn--quiet btn--sm" onClick={resign} disabled={!inProgress} aria-pressed={armed === 'resign' || undefined}>
+                  {armed === 'resign' ? 'Confirm resign' : 'Resign'}
+                </button>
+              ) : null}
               <button type="button" className="btn btn--quiet btn--sm" onClick={() => leave(onSetup)} aria-pressed={armed === 'leave' || undefined}>
                 {armed === 'leave' ? 'Leave this game?' : 'New game'}
               </button>
-              {plies && result ? (
+              {plies && result && !cardOpen && !ouk ? (
                 <button type="button" className="btn btn--quiet btn--sm" onClick={review}>
                   Review game
                 </button>
@@ -625,6 +740,8 @@ export function Play() {
   // `/play?now` (the home page's Play now) skips the form and starts with the last settings.
   const [now] = useState(() => new URLSearchParams(location.search).has('now'))
   const [config, setConfig] = useState<PlayConfig>(readConfig)
+  const oukRules = useOukRules(config.variant === 'ouk')
+  const rules: Rules | null = config.variant === 'ouk' ? oukRules.rules : chessRules
   const [returning] = useState(hasSavedConfig)
   const [phase, setPhase] = useState<'setup' | 'playing'>(now ? 'playing' : 'setup')
   const [round, setRound] = useState(0)
@@ -665,6 +782,8 @@ export function Play() {
     play('start')
   }
 
-  if (phase === 'setup') return <Setup config={config} onChange={save} onStart={start} returning={returning} startFen={startFen} onClearFen={clearFen} />
-  return <Game key={round} config={config} you={you} onRematch={rematch} onSetup={() => setPhase('setup')} startFen={startFen} />
+  const gameStart = rules?.variant === 'ouk' ? rules.startFen : startFen
+  if (phase === 'setup' || !rules)
+    return <Setup config={config} onChange={save} onStart={start} returning={returning} startFen={gameStart} onClearFen={clearFen} rules={rules} rulesFailed={oukRules.status === 'failed'} />
+  return <Game key={`${round}-${rules.variant}`} config={config} you={you} onRematch={rematch} onSetup={() => setPhase('setup')} startFen={gameStart} rules={rules} />
 }

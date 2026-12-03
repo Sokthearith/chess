@@ -404,7 +404,7 @@ body::before {
 /* celebration: a word slammed across the board, ink rules flying out behind it */
 .celebrate { position: absolute; inset: 0; z-index: calc(var(--z-raised) + 1); display: grid; place-items: center; pointer-events: none; overflow: hidden; container-type: size; animation: celebrate-out 320ms var(--ease-out) calc(var(--delay) + var(--hold) - 320ms) both; }
 .celebrate__word { position: relative; z-index: 1; font-family: var(--font-display); font-weight: var(--display-weight); text-transform: var(--display-case); letter-spacing: var(--tracking-display); line-height: 0.95; font-size: min(6.5rem, calc(92cqi / (var(--len, 9) * 0.7))); white-space: nowrap; text-align: center; background: var(--color-ink); color: var(--color-paper); padding: 0.06em 0.22em 0.02em; border: 2px solid var(--color-paper); outline: 2px solid var(--color-ink); animation: slam 420ms cubic-bezier(0.2, 0.7, 0.2, 1) var(--delay) both; }
-.celebrate--win .celebrate__word { box-shadow: inset 0 -0.12em 0 var(--color-accent); }
+.celebrate--win .celebrate__word::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 0.12em; background: var(--color-accent); }
 .celebrate--small .celebrate__word { font-size: min(4rem, calc(70cqi / (var(--len, 9) * 0.7))); }
 .celebrate__ray { position: absolute; left: 50%; top: 50%; width: 8px; margin-left: -4px; height: 20%; background: var(--color-ink); border: 2px solid var(--color-paper); transform-origin: 50% 0; opacity: 0; animation: fly 1000ms cubic-bezier(0.25, 0.6, 0.35, 1) calc(var(--delay) + 100ms) both; }
 .celebrate--win .celebrate__ray:nth-child(3n) { background: var(--color-accent); }
@@ -427,7 +427,9 @@ body::before {
 .play__side.retry > .prompt { order: 3; }
 .play__side.retry > .retry__list { order: 6; }
 .prompt__note { color: var(--color-ink); }
-.retry__list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--color-rule); }
+.retry__list { list-style: none; margin: 0; padding: 0; }
+@media (max-width: 47.99rem) { .play__side.retry > .retry__list { margin-inline: var(--space-sm); } }
+.player__retry { justify-self: start; margin-top: var(--space-2xs); }
 .retry__item { display: flex; justify-content: space-between; gap: var(--space-sm); padding: var(--space-2xs, 4px) 0; border-bottom: 1px solid var(--color-rule); }
 .retry__item--on { font-weight: 600; }
 
@@ -808,6 +810,25 @@ body::before {
 .result__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-xs); margin-top: var(--space-xs); }
 .result__actions .btn { margin-top: 0; }
 .result__xp { color: var(--color-paper); }
+/* One mood per card (DESIGN.md §19): a win keeps the slam's red rule under its word; a loss is set a size down. */
+.result--win .result__card h2 { position: relative; padding-bottom: 0.08em; }
+.result--win .result__card h2::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 0.1em; background: var(--color-accent); }
+.result--loss .result__card h2 { font-size: clamp(2rem, calc(var(--square) * 0.7), 3.5rem); }
+/* The rest of the card's actions: one quiet line of links, each a full-height tap target. */
+.result__more { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; column-gap: var(--space-md); color: var(--color-paper); }
+.result__more .link-button { min-height: 44px; display: inline-flex; align-items: center; }
+.result__more .link-button:focus-visible { outline-color: var(--color-paper); }
+.result__more .save-toggle, .result__more .save-toggle:hover { border: 0; padding: 0; background: none; color: var(--color-paper); min-height: 44px; display: inline-flex; align-items: center; gap: 6px; font: inherit; letter-spacing: inherit; text-transform: inherit; text-decoration: underline; text-underline-offset: 0.2em; }
+.result__more .save-toggle svg { width: 14px; height: 14px; }
+.result__more .save-toggle--on, .result__more .save-toggle--on:hover { color: var(--color-paper); }
+.result__more .save-toggle--on svg { color: var(--color-accent); }
+/* Touch screens have no keyboard to list, so the Keys button steps aside there. */
+@media (hover: none) { .keysheet__open { display: none; } }
+/* On a phone the card would cover the whole board, so it docks under it and the final position stays in view. */
+@media (max-width: 47.99rem) {
+  .result { position: static; display: block; margin-top: var(--space-sm); }
+  .result__card { min-width: 0; padding: var(--space-md); }
+}
 .setup__again { width: 100%; }
 
 /* ---------- phone nav (added 2026-11-10) ---------- */
@@ -1139,8 +1160,16 @@ button.chip:not(.chip--on) { color: inherit; }
 .quick__tile:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
 .quick__tile:disabled { opacity: 0.5; cursor: not-allowed; }
 .quick__tile--on, .quick__tile--on:hover { background: var(--color-ink); color: var(--color-paper); }
-.quick__tile--on .mono { animation: pulse 1.2s ease-in-out infinite; }
+.quick__tile--on .mono { animation: search-pulse 1.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .quick__tile--on .mono { animation: none; } }
+/* The searching tile (DESIGN.md §19): a gentler pulse that keeps the 11px text above 4.5:1, and the stop hint on its own line. */
+@keyframes search-pulse { 50% { opacity: 0.72; } }
+.quick__search { display: grid; justify-items: center; gap: 2px; }
+.quick__stop { opacity: 0.8; }
+/* After 30 s the computer offer sits right under the tile you are watching, not under the whole grid. */
+.quick__fallback.link-button { width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: center; font-family: var(--font-mono); font-size: var(--text-2xs); letter-spacing: var(--tracking-mono); text-transform: var(--label-case); }
+.online__mode .seg__opt { min-height: 44px; }
+.lobby-empty .link-button { display: inline-flex; align-items: center; min-height: 44px; }
 .quick__tc { font-size: var(--text-2xl); font-variant-numeric: tabular-nums; }
 .quick__wait { color: var(--color-muted); }
 .online__lists { display: grid; gap: var(--space-2xl); align-items: start; }
@@ -1152,6 +1181,8 @@ button.chip:not(.chip--on) { color: inherit; }
 .lobby-row > :nth-child(2) { grid-area: meta; }
 .lobby-row > :nth-child(3) { grid-area: btn; }
 .lobby-empty { padding-block: var(--space-sm); max-width: 44ch; }
+/* Mono caps are for labels. A full sentence in mono (the drawing hint, the empty lobby) reads in sentence case (DESIGN.md §19). */
+.lobby-empty, .draw-hint { text-transform: none; letter-spacing: 0.01em; }
 
 /* Account */
 .account { padding-block: var(--space-xl) var(--section-gap-s); }
@@ -1401,3 +1432,29 @@ button.chip:not(.chip--on) { color: inherit; }
 .arena-strip__item--live:hover { background: var(--color-ink); text-decoration: underline; }
 .arena-strip__name { font-weight: 600; }
 .result__arena { margin-top: var(--space-2xs); }
+
+/* ---------- Ouk Chatrang (added 2026-12-04, DESIGN.md §24) ---------- */
+.setup__ouk a { white-space: nowrap; }
+.online__variant { margin-bottom: var(--space-xs); }
+.online__variant .seg__opt { flex-direction: column; }
+/* An ink tag, like the arena strip's live tags: Ouk seeks and games in the lobby lists. */
+.tag-ouk { display: inline-block; margin-right: var(--space-2xs); padding: 0 5px; background: var(--color-ink); color: var(--color-paper); font-weight: 600; letter-spacing: 0.04em; }
+/* Letter themes: a promoted fish is its letter with a dot. */
+.piece__promoted { font-size: 60%; }
+
+.ouk-rules { display: grid; gap: var(--space-2xl); padding-block: var(--space-xl) var(--section-gap-s); }
+.ouk-rules__head { display: grid; gap: var(--space-sm); max-width: 48rem; }
+.ouk-rules__start { display: grid; gap: var(--space-lg); align-items: center; }
+@media (min-width: 48rem) { .ouk-rules__start { grid-template-columns: minmax(0, 22rem) minmax(0, 1fr); } }
+.ouk-guide { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-xl) var(--space-lg); grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); }
+.ouk-guide__item { display: grid; gap: var(--space-sm); align-content: start; padding-top: var(--space-sm); border-top: 2px solid var(--color-ink); }
+.ouk-guide__board { display: grid; gap: var(--space-2xs); justify-items: start; width: 100%; max-width: 17rem; }
+.ouk-guide__board--wide { max-width: 22rem; }
+.ouk-guide__board > :first-child { width: 100%; }
+.ouk-guide__text { display: grid; gap: var(--space-3xs); }
+.ouk-guide__text h3 { font-size: var(--text-xl); }
+.ouk-rules__list { display: grid; gap: var(--space-2xs) var(--space-lg); margin: 0; max-width: 56rem; }
+@media (min-width: 48rem) { .ouk-rules__list { grid-template-columns: 12rem minmax(0, 1fr); } }
+.ouk-rules__list dt { font-weight: 700; }
+.ouk-rules__list dd { margin: 0 0 var(--space-xs); }
+.ouk-rules__credit { max-width: 48rem; }

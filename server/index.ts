@@ -8,6 +8,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import { brotliCompressSync, gzipSync, constants as zlib } from 'node:zlib'
 import { WebSocketServer } from 'ws'
+import { oukBestMove, validOukFen } from './ouk.ts'
 import {
   DUMMY_HASH,
   RateLimiter,
@@ -106,6 +107,8 @@ for (const name of (process.env.ADMIN_USERS ?? '').split(',').map((n) => n.trim(
 }
 // Sign-in, sign-up and recovery attempts per address. AUTH_BURST raises it for the test script only.
 const authLimit = new RateLimiter(Number(process.env.AUTH_BURST ?? 10), 10 / 60)
+// The Ouk computer opponent: one move per request, a burst for fast games, then about two a second.
+const oukLimit = new RateLimiter(30, 2)
 const connectLimit = new RateLimiter(30, 0.5)
 
 /* ----------------------------------------------------------------- helpers */
@@ -176,6 +179,7 @@ function summariesOf(userId: string, limit: number): GameSummary[] {
       blackRating: g.blackRating,
       tc: g.tc,
       rated: g.rated,
+      variant: g.variant === 'ouk' ? 'ouk' : undefined,
       winner: g.winner,
       reason: (g.reason ?? 'aborted') as EndReason,
       plies: g.moves.length,
@@ -408,6 +412,20 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
   if (path === '/api/following' && method === 'GET') {
     const me = accountOf(req)
     return json(res, 200, me ? hub.followingOf(me.id) : [])
+  }
+
+  // Ouk Chatrang against the computer: Fairy-Stockfish runs here, because its browser build needs cross-origin isolation.
+  if (path === '/api/ouk/move' && method === 'POST') {
+    if (!oukLimit.take(clientIp(req))) return json(res, 429, { error: 'Too many moves asked for. Wait a moment.' })
+    const b = await body(req)
+    const fen = typeof b?.fen === 'string' ? b.fen : ''
+    if (!validOukFen(fen)) return json(res, 400, { error: 'That is not an Ouk Chatrang position.' })
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+    const search = oukBestMove(fen, { skill: num(b?.skill) ?? 20, depth: num(b?.depth), movetime: num(b?.movetime) })
+    if (!search) return json(res, 503, { error: 'The computer is busy. Try again in a moment.' })
+    const move = await search
+    if (!move) return json(res, 503, { error: 'The computer could not answer.' })
+    return json(res, 200, { move })
   }
 
   if (path === '/api/leaderboard' && method === 'GET') {

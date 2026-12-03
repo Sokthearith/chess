@@ -1,8 +1,11 @@
 import { useCallback, useMemo, useReducer } from 'react'
-import { START_FEN, legalTargets, needsPromotion, positionFromFen, resultOf, tryMove } from './rules'
+import { START_FEN } from './rules'
+import { chessRules, type Rules } from './variants'
 import type { Color, GameResult, MoveIntent, MoveRecord, Position, Promotion, Square } from './types'
 
 export interface GameState {
+  /** Chess, or Ouk Chatrang: what the moves and results are checked against. */
+  rules: Rules
   startFen: string
   fen: string
   history: MoveRecord[]
@@ -26,6 +29,7 @@ type Action =
   | { type: 'end'; result: GameResult }
 
 const initial: GameState = {
+  rules: chessRules,
   startFen: START_FEN,
   fen: START_FEN,
   history: [],
@@ -49,7 +53,7 @@ function reducer(state: GameState, action: Action): GameState {
         selected: null,
         pendingPromotion: null,
         viewPly: null,
-        result: resultOf(action.record.fenAfter),
+        result: state.rules.resultOf(state.startFen, history),
       }
     }
     case 'await-promotion':
@@ -64,7 +68,7 @@ function reducer(state: GameState, action: Action): GameState {
     }
     case 'reset':
       // Back to this game's own start, which may be a set-up position.
-      return { ...initial, startFen: state.startFen, fen: state.startFen, orientation: state.orientation }
+      return { ...initial, rules: state.rules, startFen: state.startFen, fen: state.startFen, orientation: state.orientation }
     case 'view':
       return { ...state, viewPly: action.ply, selected: null, pendingPromotion: null }
     case 'flip':
@@ -74,8 +78,8 @@ function reducer(state: GameState, action: Action): GameState {
   }
 }
 
-export function useGame(startFen: string = START_FEN, orientation: Color = 'w') {
-  const [state, dispatch] = useReducer(reducer, { ...initial, startFen, fen: startFen, orientation })
+export function useGame(startFen: string = START_FEN, orientation: Color = 'w', rules: Rules = chessRules) {
+  const [state, dispatch] = useReducer(reducer, { ...initial, rules, startFen, fen: startFen, orientation })
 
   const isLive = state.viewPly === null
   const viewedFen = isLive
@@ -91,11 +95,11 @@ export function useGame(startFen: string = START_FEN, orientation: Color = 'w') 
       ? { from: state.history[state.viewPly! - 1].from, to: state.history[state.viewPly! - 1].to }
       : null
 
-  const position: Position = useMemo(() => positionFromFen(viewedFen, viewedLast), [viewedFen, viewedLast])
+  const position: Position = useMemo(() => rules.positionFromFen(viewedFen, viewedLast), [rules, viewedFen, viewedLast])
 
   const targets = useMemo(
-    () => (state.selected && isLive && !state.result ? legalTargets(state.fen, state.selected) : []),
-    [state.selected, state.fen, isLive, state.result],
+    () => (state.selected && isLive && !state.result ? rules.legalTargets(state.fen, state.selected) : []),
+    [rules, state.selected, state.fen, isLive, state.result],
   )
 
   const canPlay = isLive && !state.result
@@ -103,16 +107,16 @@ export function useGame(startFen: string = START_FEN, orientation: Color = 'w') 
   const attemptMove = useCallback(
     (intent: MoveIntent): boolean => {
       if (!canPlay) return false
-      if (!intent.promotion && needsPromotion(state.fen, intent)) {
+      if (!intent.promotion && rules.needsPromotion(state.fen, intent)) {
         dispatch({ type: 'await-promotion', from: intent.from, to: intent.to })
         return true
       }
-      const res = tryMove(state.fen, intent)
+      const res = rules.tryMove(state.fen, intent)
       if (!res) return false
       dispatch({ type: 'move', record: res.record })
       return true
     },
-    [canPlay, state.fen],
+    [canPlay, rules, state.fen],
   )
 
   const select = useCallback((square: Square | null) => dispatch({ type: 'select', square }), [])

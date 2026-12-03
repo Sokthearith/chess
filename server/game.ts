@@ -1,11 +1,13 @@
-import { Chess } from 'chess.js'
+import { referee, type Referee } from './referee.ts'
 import type { WebSocket } from 'ws'
 import type { Identity } from './auth.ts'
 import { addChat, addRatingHistory, chatOf, deleteGame, finishGame, insertGame, saveProgress, saveRatings, userById, type GameRow } from './db.ts'
 import { PROVISIONAL_RD, update } from './glicko.ts'
 import {
   CHAT_MAX,
+  ratingKey,
   timeControl,
+  variantOf,
   type ChatLine,
   type ColorChoice,
   type EndReason,
@@ -15,6 +17,7 @@ import {
   type PlayerInfo,
   type ServerMessage,
   type Side,
+  type Variant,
 } from '../src/online/protocol.ts'
 
 /** One browser tab's connection. */
@@ -67,15 +70,14 @@ const LAG_MAX_MS = 500
 const LAG_BANK_START = 1500
 const LAG_BANK_REFILL = 100
 const LAG_BANK_CAP = 3000
-const UCI_RE = /^[a-h][1-8][a-h][1-8][qrbn]?$/
 
 const other = (s: Side): Side => (s === 'w' ? 'b' : 'w')
 const roundOrNull = (n: number | null) => (n === null ? null : Math.round(n))
 
-export function playerInfo(identity: Identity, tc: OnlineTimeControl): PlayerInfo {
+export function playerInfo(identity: Identity, tc: OnlineTimeControl, variant: Variant = 'chess'): PlayerInfo {
   if (identity.guest) return { id: identity.id, name: identity.name, guest: true, rating: null, provisional: false }
   const user = userById(identity.id)
-  const r = user?.ratings[tc.speed]
+  const r = user?.ratings[ratingKey(tc, variant)]
   return {
     id: identity.id,
     name: user?.username ?? identity.name,
@@ -83,16 +85,6 @@ export function playerInfo(identity: Identity, tc: OnlineTimeControl): PlayerInf
     rating: r ? Math.round(r.rating) : 1500,
     provisional: r ? r.rd > PROVISIONAL_RD : true,
   }
-}
-
-/** True when this side cannot possibly mate: a bare king, or king and one minor piece. */
-function cannotMate(chess: Chess, side: Side): boolean {
-  const pieces = chess
-    .board()
-    .flat()
-    .filter((p) => p && p.color === side && p.type !== 'k')
-  if (pieces.length === 0) return true
-  return pieces.length === 1 && (pieces[0]!.type === 'b' || pieces[0]!.type === 'n')
 }
 
 export class GameRoom {
@@ -112,7 +104,9 @@ export class GameRoom {
   arena: { id: string; name: string } | null = null
   white: PlayerInfo | null = null
   black: PlayerInfo | null = null
-  chess = new Chess()
+  variant: Variant
+  /** The rules of this game: chess.js, or ffish for Ouk Chatrang. */
+  rules: Referee
   moves: string[] = []
   /** The mover's clock after each move. */
   times: number[] = []
@@ -133,8 +127,10 @@ export class GameRoom {
   endedAt = 0
   timer: NodeJS.Timeout | null = null
 
-  constructor(id: string, tc: OnlineTimeControl, rated: boolean, host: RoomHost) {
+  constructor(id: string, tc: OnlineTimeControl, rated: boolean, host: RoomHost, variant: Variant = 'chess') {
     this.id = id
+    this.variant = variant
+    this.rules = referee(variant)
     this.tc = tc
     this.rated = rated
     this.host = host
@@ -142,9 +138,9 @@ export class GameRoom {
   }
 
   /** A game waiting for someone to accept the link. */
-  static challenge(id: string, tc: OnlineTimeControl, rated: boolean, by: Identity, color: ColorChoice, host: RoomHost): GameRoom {
-    const room = new GameRoom(id, tc, rated && !by.guest, host)
-    room.creator = playerInfo(by, tc)
+  static challenge(id: string, tc: OnlineTimeControl, rated: boolean, by: Identity, color: ColorChoice, host: RoomHost, variant: Variant = 'chess'): GameRoom {
+    const room = new GameRoom(id, tc, rated && !by.guest, host, variant)
+    room.creator = playerInfo(by, tc, variant)
     room.colorChoice = color
     return room
   }
@@ -153,13 +149,14 @@ export class GameRoom {
   static restore(row: GameRow, host: RoomHost): GameRoom | null {
     const tc = timeControl(row.tc)
     if (!tc) return null
-    const room = new GameRoom(row.id, tc, row.rated, host)
+    const room = new GameRoom(row.id, tc, row.rated, host, variantOf(row.variant))
     room.white = { id: row.whiteId, name: row.whiteName, guest: row.whiteGuest, rating: row.whiteRating, provisional: false }
     room.black = { id: row.blackId, name: row.blackName, guest: row.blackGuest, rating: row.blackRating, provisional: false }
-    try {
-      for (const uci of row.moves) room.chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] })
-    } catch {
-      return null
+    for (const uci of row.moves) {
+      if (!room.rules.play(uci)) {
+        room.rules.dispose()
+        return null
+      }
     }
     room.moves = row.moves
     // Games saved before clocks were stored: fill in with each side's latest clock.
@@ -181,8 +178,8 @@ export class GameRoom {
     const side: Side = aSide === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : aSide
     const [w, bl] = side === 'w' ? [a, b] : [b, a]
     this.rated = this.rated && !a.guest && !b.guest
-    this.white = playerInfo(w, this.tc)
-    this.black = playerInfo(bl, this.tc)
+    this.white = playerInfo(w, this.tc, this.variant)
+    this.black = playerInfo(bl, this.tc, this.variant)
     this.creator = null
     this.status = 'live'
     this.turnStartedAt = Date.now()
@@ -200,6 +197,7 @@ export class GameRoom {
       blackRating: this.black.rating,
       tc: this.tc.id,
       rated: this.rated,
+      variant: this.variant,
       status: 'live',
       moves: [],
       times: [],
@@ -219,7 +217,7 @@ export class GameRoom {
   }
 
   get turn(): Side {
-    return this.chess.turn()
+    return this.rules.turn
   }
 
   /** Clocks run once both sides have made a move. */
@@ -290,7 +288,7 @@ export class GameRoom {
     this.clocks = this.currentClocks()
     this.clocks[side] = 0
     const winner = other(side)
-    if (cannotMate(this.chess, winner)) this.end({ winner: null, reason: 'timeout-insufficient' })
+    if (this.rules.cannotMate(winner)) this.end({ winner: null, reason: 'timeout-insufficient' })
     else this.end({ winner, reason: 'timeout' })
   }
 
@@ -327,7 +325,7 @@ export class GameRoom {
     const wUser = userById(this.white!.id)
     const bUser = userById(this.black!.id)
     if (!wUser || !bUser) return undefined
-    const speed = this.tc.speed
+    const speed = ratingKey(this.tc, this.variant)
     const wOld = wUser.ratings[speed]
     const bOld = bUser.ratings[speed]
     const score = winner === 'w' ? 1 : winner === 'b' ? 0 : 0.5
@@ -356,7 +354,7 @@ export class GameRoom {
       conn.send({ t: 'game', game: this.view(conn.identity.id) })
       return null
     }
-    if (typeof uci !== 'string' || !UCI_RE.test(uci)) return 'That is not a move.'
+    if (typeof uci !== 'string' || uci.length > 6) return 'That is not a move.'
     const now = Date.now()
     if (this.clockRunning) {
       // Give back part of the network delay, from the bank, never more than the time actually used.
@@ -369,11 +367,7 @@ export class GameRoom {
       this.lagBank[side] = Math.min(LAG_BANK_CAP, this.lagBank[side] - credit + LAG_BANK_REFILL)
       this.clocks[side] = left + this.tc.increment * 1000
     }
-    try {
-      this.chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] })
-    } catch {
-      return 'That move is not legal.'
-    }
+    if (!this.rules.play(uci)) return 'That move is not legal.'
     this.moves.push(uci)
     this.times.push(this.clocks[side])
     this.turnStartedAt = now
@@ -381,12 +375,8 @@ export class GameRoom {
     // Moving on is declining a draw that was offered to you.
     if (this.drawOffer && this.drawOffer !== side) this.drawOffer = null
 
-    const c = this.chess
-    if (c.isCheckmate()) this.end({ winner: side, reason: 'checkmate' })
-    else if (c.isStalemate()) this.end({ winner: null, reason: 'stalemate' })
-    else if (c.isInsufficientMaterial()) this.end({ winner: null, reason: 'insufficient' })
-    else if (c.isThreefoldRepetition()) this.end({ winner: null, reason: 'repetition' })
-    else if (c.isDrawByFiftyMoves()) this.end({ winner: null, reason: 'fifty-move' })
+    const over = this.rules.outcome()
+    if (over) this.end(over)
     else {
       saveProgress(this.id, this.moves, this.times, this.clocks.w, this.clocks.b)
       this.schedule()
@@ -543,6 +533,7 @@ export class GameRoom {
       status: this.status,
       tc: this.tc.id,
       rated: this.rated,
+      variant: this.variant === 'chess' ? undefined : this.variant,
       challenge:
         (this.status === 'waiting' || this.declined) && this.creator
           ? { by: this.creator, color: this.colorChoice, to: this.target?.name, declined: this.declined || undefined }
@@ -580,6 +571,7 @@ export function viewOfRow(row: GameRow, forId: string | null): GameView {
     status: 'ended',
     tc: row.tc,
     rated: row.rated,
+    variant: row.variant === 'ouk' ? 'ouk' : undefined,
     white: { id: row.whiteId, name: row.whiteName, guest: row.whiteGuest, rating: row.whiteRating, provisional: false },
     black: { id: row.blackId, name: row.blackName, guest: row.blackGuest, rating: row.blackRating, provisional: false },
     moves: row.moves,

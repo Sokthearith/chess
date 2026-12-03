@@ -13,6 +13,7 @@ import { LessonPage, LessonsIndex } from './pages/learn/Lessons'
 import { ReviewPage } from './pages/learn/Review'
 import { Roadmap } from './pages/learn/Roadmap'
 import { Arcade } from './pages/learn/Arcade'
+import { OukRules } from './pages/OukRules'
 import { BadgesPage } from './pages/learn/Badges'
 import { NotFound } from './pages/NotFound'
 import { Settings } from './pages/Settings'
@@ -76,6 +77,8 @@ function TitleAndScroll() {
                         ? 'Lessons'
                         : pathname.startsWith('/learn/review')
                         ? 'Review'
+                        : pathname.startsWith('/learn/ouk')
+                        ? 'Ouk Chatrang'
                         : pathname.startsWith('/settings')
                       ? 'Settings'
                       : pathname.startsWith('/learn')
@@ -127,6 +130,7 @@ export default function App() {
         <Route path="/learn/review" element={<ReviewPage />} />
         <Route path="/learn/puzzles" element={<Puzzles />} />
         <Route path="/learn/arcade" element={<Arcade />} />
+        <Route path="/learn/ouk" element={<OukRules />} />
         <Route path="/learn/badges" element={<BadgesPage />} />
         <Route path="/learn/openings" element={<OpeningsIndex />} />
         <Route path="/learn/openings/:id" element={<OpeningLessonPage />} />

@@ -7,6 +7,7 @@ import { GradeIcon } from '../../board/GradeIcon'
 import { ENDGAME_THEMES, MOTIFS } from '../../learn/motifs'
 import { ratePuzzle, useProgress } from '../../learn/progress'
 import { award, puzzleXp } from '../../learn/game'
+import { holdToasts } from '../../learn/toasts'
 import { loadPuzzles, nextPuzzle, openingName, type Puzzle } from '../../learn/puzzles'
 import { useLineTrainer } from '../../learn/useLineTrainer'
 import { STAGES, useRoadmap, useSolvedByTheme } from '../../learn/roadmap'
@@ -21,7 +22,7 @@ const NAMES: Record<Color, string> = { w: 'White', b: 'Black' }
 const STREAK_MOMENTS = [3, 5, 10, 20, 30, 50]
 
 const PUZZLE_KEYS: [string, string][] = [
-  ['N', 'Next puzzle (skips the one on the board)'],
+  ['N', 'Next puzzle, once this one is over (Skip moves on mid-puzzle)'],
   ['H', 'Hint: picks up the piece to move'],
   ['R', 'Retry this puzzle'],
   ['S', 'Show the solution (press twice; it counts as a miss)'],
@@ -69,6 +70,8 @@ export function Puzzles() {
     setDelta(next - progress.puzzleRating)
     if (won) {
       const firstTime = !progress.solved.includes(puzzle.id)
+      // A streak cheer is coming: its XP and any badge wait until the word clears.
+      if (STREAK_MOMENTS.includes(progress.streak + 1)) holdToasts(2000)
       award({
         xp: puzzleXp(puzzle.rating, progress.puzzleRating, firstTime),
         add: { puzzles: 1, clean: 1, ...(puzzle.rating > progress.puzzleRating ? { hard: 1 } : {}), ...Object.fromEntries(puzzle.themes.map((t) => [`theme:${t}`, 1])) },
@@ -139,7 +142,11 @@ export function Puzzles() {
       const el = e.target as HTMLElement | null
       if (el?.closest('input, textarea, select, dialog')) return
       const k = e.key.toLowerCase()
-      if (k === 'n') nextPuzzleNow()
+      if (k === 'n') {
+        // N never throws away a live puzzle by accident; the Skip button does that on purpose.
+        if (t.status === 'playing') return
+        nextPuzzleNow()
+      }
       else if (k === 'h' && t.status === 'playing' && t.turn === user) t.hint()
       else if (k === 'r' && (t.status !== 'playing' || t.mistakes)) t.restart()
       else if (k === 's' && t.status === 'playing') solution()
@@ -269,8 +276,8 @@ export function Puzzles() {
                 <button type="button" className="btn btn--quiet btn--sm" onClick={t.hint} disabled={t.turn !== user}>
                   Hint
                 </button>
-                <button type="button" className="btn btn--quiet btn--sm" onClick={solution} aria-pressed={armed || undefined}>
-                  {armed ? 'Show it? Counts as a miss' : 'Solution'}
+                <button type="button" className={`btn btn--sm${armed ? '' : ' btn--quiet'}`} onClick={solution} aria-describedby={armed ? 'solution-note' : undefined}>
+                  {armed ? 'Show it?' : 'Solution'}
                 </button>
               </>
             ) : (
@@ -290,6 +297,11 @@ export function Puzzles() {
             ) : null}
             <ShortcutSheet keys={PUZZLE_KEYS} />
           </div>
+          {armed && t.status === 'playing' ? (
+            <p id="solution-note" className="mono mono--sm" role="status">
+              Press again to see it — it counts as a miss
+            </p>
+          ) : null}
           <label className="check">
             <input type="checkbox" checked={autoNext} onChange={(e) => updateSettings({ autoNext: e.target.checked })} />
             <span>Next puzzle by itself after a clean solve</span>

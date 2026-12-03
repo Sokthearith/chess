@@ -1,6 +1,6 @@
 # Oukplay roadmap: what to add next, and how to store it
 
-**Status (2026-12-03):** Phases 0–2 are done: migrations, per-move clocks, rating history, saved chat, nightly backups, premoves, lag compensation, ping, `%clk` in PGNs, recovery codes, password changes and the account page. On 2026-12-03 the user picked eight more features, built in the order below (safety first): Phases 3–7. Phases 3–6 are done (DESIGN.md §20–23); Phase 7 (Ouk Chatrang) is next, and each phase is agreed before it is built.
+**Status (2026-12-04):** Phases 0–2 are done: migrations, per-move clocks, rating history, saved chat, nightly backups, premoves, lag compensation, ping, `%clk` in PGNs, recovery codes, password changes and the account page. On 2026-12-03 the user picked eight more features, built in the order below (safety first): Phases 3–7. All five are done (DESIGN.md §20–24); the last, Phase 7 (Ouk Chatrang), on 2026-12-04. What is left is under "Later".
 
 ## Context
 Online play works: pairing, friend links, lobby, watching, chat, accounts, Glicko ratings. It runs as one Node server with one SQLite file (`server/db.ts`). Before real players arrive, these are missing:
@@ -185,9 +185,23 @@ As built:
 - **Restarts:** `tournament_players` keeps the score, sheet, streak and whites, so an arena carries on after a restart and finishes on time.
 - **Checks:** `check:online` runs a 3-player arena: pairing, no immediate rematch, 2 → 4 streak scoring, pause, a restart and the podium.
 
-## Phase 7: Ouk Chatrang
+## Phase 7: Ouk Chatrang ✅ done (2026-12-04)
 
-Through Fairy-Stockfish's `cambodian` variant: `ffish-es6` for rules (client and server), `fairy-stockfish-nnue.wasm` for the computer. Starts with a spike (rules cases, engine bestmove, whether the engine's SharedArrayBuffer needs COOP/COEP headers and what they break). Then a `Rules` seam in `src/game/variants/`, an original Ouk piece set, a "Game: Chess / Ouk Chatrang" choice in Play, `games.variant` and an `ouk` rating online, a `/learn/ouk` rules page checked against ffish, and `scripts/check-ouk.ts`.
+Through Fairy-Stockfish's `cambodian` variant: `ffish-es6` 0.7.10 for the rules (browser and server), `fairy-stockfish-nnue.wasm` 1.1.12 for the computer. Both are GPL-3.0.
+
+**Spike findings.**
+- ffish has every rule we need: the king's one-time horse leap (not out of check), the neang's two-step first move, fish promoting on the 6th rank (UCI `c5c6m`, shown as `M~` with `fen(true)`), stalemate as a draw, and the counting rule. `isGameOver(true)` enforces the count, and FEN fields 3–4 carry it as a ply limit and a ply count (one boat 30 plies, two boats 14, a board without fish 126).
+- In Node, ffish needs `wasmBinary` (it cannot fetch a relative path); in the browser, `locateFile` with the Vite `?url` of the wasm. It ships as ESM without `"type": "module"`, so the server imports the namespace and takes `.default`.
+- The engine build needs SharedArrayBuffer, so threads, so COOP/COEP headers. `credentialless` COEP is not in Safari, and `require-corp` would break Google Fonts, Chess.com avatars and the archive. **So the Ouk engine runs on the server** (`POST /api/ouk/move`, one search at a time, a queue of 12, at most 1.5 s or depth 12, rate-limited), about 0.7 s a move at depth 5. Ouk against the computer needs a connection; offline it falls back to random legal moves.
+
+**What was built.**
+- A `Rules` seam (`src/game/variants.ts`): chess wraps `rules.ts`; Ouk (`src/game/ouk/`) wraps ffish. `core.ts` is shared with the server and imports nothing.
+- `server/referee.ts`: the game room plays moves through a `Referee` (chess.js or ffish), so online games are server-checked for both.
+- An original Ouk piece set (stupa king, lotus neang, pagoda kol, boat, shell fish; promoted fish gets a bud). Letter, pixel and glyph themes show Ouk letters (K M S N R P).
+- Play: "Game: Chess / Ouk Chatrang", the same levels, clocks and friend mode. The status line shows the count.
+- Online: migration 7 (`games.variant`, an `ouk_rating` column and index), variant on seeks, challenges, rematches and views, same-variant pairing only, one `ouk` rating, Ouk tags in the lobby.
+- `/learn/ouk`: each piece on a live board, with its moves straight from ffish. `npm run check:ouk` holds the page's words to the rules and covers the rule cases.
+- Left out for Ouk: premoves, game review and the evaluation bar, arenas (chess only).
 
 ---
 

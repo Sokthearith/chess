@@ -174,7 +174,7 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
   const [selected, setSelected] = useState<Square | null>(null)
   const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square } | null>(null)
   const [showBest, setShowBest] = useState(readBestPref)
-  const [retrying, setRetrying] = useState(false)
+  const [retrying, setRetrying] = useState<Color | null>(null)
 
   const clearHand = () => {
     setSelected(null)
@@ -307,7 +307,18 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
   const here = variation ? variation.base : ply
   const prevKey = [...keyPlies].reverse().find((p) => p < here)
   const nextKey = keyPlies.find((p) => p > here)
-  const mistakes = useMemo(() => (review.status === 'done' ? retryPlies(graded, orientation).length : 0), [graded, orientation, review.status])
+  // Retry sits with each player (DESIGN.md §19), named for what it holds: "Retry 2 mistakes", or "Retry 1 inaccuracy" when that is all there is.
+  const retryLabel = useMemo(() => {
+    const label = (c: Color) => {
+      if (review.status !== 'done') return null
+      const plies = retryPlies(graded, c)
+      if (!plies.length) return null
+      const soft = plies.every((p) => graded[p - 1]?.judgement === 'inaccuracy')
+      const n = plies.length
+      return `Retry ${n} ${soft ? (n === 1 ? 'inaccuracy' : 'inaccuracies') : n === 1 ? 'mistake' : 'mistakes'}`
+    }
+    return { w: label('w'), b: label('b') }
+  }, [graded, review.status])
 
   // Arrow keys belong to the board's cursor only when the board was reached by keyboard.
   // Chrome marks any focused element :focus-visible once a key is pressed, so track the modality ourselves.
@@ -409,6 +420,11 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
             {h[c === 'w' ? 'WhiteElo' : 'BlackElo'] ? ` (${h[c === 'w' ? 'WhiteElo' : 'BlackElo']})` : ''}
           </span>
           <span className="mono mono--sm mono--mute">{sum ? summaryLine(sum) : review.status === 'running' ? 'grading…' : ' '}</span>
+          {retryLabel[c] ? (
+            <button type="button" className="btn btn--sm player__retry" onClick={() => setRetrying(c)}>
+              {retryLabel[c]}
+            </button>
+          ) : null}
         </div>
         <Accuracy value={sum ? sum.accuracy : null} label={`${c === 'w' ? 'White' : 'Black'} accuracy${sum ? ` ${Math.round(sum.accuracy)}` : ''}`} />
       </div>
@@ -429,7 +445,7 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
   // One bar for both passes: the scan fills four fifths, the deeper check the rest.
   const fraction = review.phase === 'verify' ? 0.8 + 0.2 * (review.toVerify ? review.verified / review.toVerify : 1) : review.total ? (0.8 * review.done) / review.total : 0
 
-  if (retrying) return <ReviewRetry gameKey={gameKey} fens={fens} moves={moves} graded={graded} side={orientation} onClose={() => setRetrying(false)} />
+  if (retrying) return <ReviewRetry gameKey={gameKey} fens={fens} moves={moves} graded={graded} side={retrying} onClose={() => setRetrying(null)} />
 
   return (
     <>
@@ -543,11 +559,6 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
                   </button>
                 </>
               )}
-              {mistakes ? (
-                <button type="button" className="btn btn--sm" onClick={() => setRetrying(true)}>
-                  Retry your mistakes ({mistakes})
-                </button>
-              ) : null}
               <button type="button" className="btn btn--quiet btn--sm" onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}>
                 Flip
               </button>

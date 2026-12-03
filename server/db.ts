@@ -186,6 +186,12 @@ const MIGRATIONS: string[] = [
   ALTER TABLE games ADD COLUMN tournament_id TEXT;
   CREATE INDEX games_tournament ON games(tournament_id);
   `,
+  // 7: Ouk Chatrang. Games record their variant; the Ouk rating gets a leaderboard column like the chess speeds.
+  `
+  ALTER TABLE games ADD COLUMN variant TEXT NOT NULL DEFAULT 'chess';
+  ALTER TABLE users ADD COLUMN ouk_rating REAL GENERATED ALWAYS AS (json_extract(ratings, '$.ouk.rating')) VIRTUAL;
+  CREATE INDEX users_ouk ON users(ouk_rating DESC);
+  `,
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS.length
@@ -486,6 +492,8 @@ export interface GameRow {
   endedAt: number | null
   /** The arena this game counts for. */
   tournamentId?: string | null
+  /** Absent or 'chess' for chess. */
+  variant?: string
 }
 
 function toGame(r: Record<string, unknown>): GameRow {
@@ -514,14 +522,15 @@ function toGame(r: Record<string, unknown>): GameRow {
     startedAt: Number(r.started_at),
     endedAt: num(r.ended_at),
     tournamentId: r.tournament_id ? String(r.tournament_id) : null,
+    variant: r.variant ? String(r.variant) : 'chess',
   }
 }
 
 export function insertGame(g: GameRow) {
   db.prepare(
     `INSERT INTO games (id, white_id, white_name, white_guest, white_rating, black_id, black_name, black_guest, black_rating,
-      tc, rated, status, moves, clocks, clock_w, clock_b, started_at, tournament_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      tc, rated, status, moves, clocks, clock_w, clock_b, started_at, tournament_id, variant)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     g.id,
     g.whiteId,
@@ -541,6 +550,7 @@ export function insertGame(g: GameRow) {
     Math.round(g.clockB),
     g.startedAt,
     g.tournamentId ?? null,
+    g.variant ?? 'chess',
   )
 }
 

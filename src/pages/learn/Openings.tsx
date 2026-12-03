@@ -214,6 +214,9 @@ function Lesson({ lesson }: { lesson: OpeningLesson }) {
             <button type="button" className="btn btn--quiet btn--sm" onClick={review}>
               Analyse this line
             </button>
+            <Link className="btn btn--quiet btn--sm" to={`/analysis/fen?fen=${encodeURIComponent(t.fen)}`}>
+              Explore this position
+            </Link>
             {lesson.family ? (
               <Link className="btn btn--quiet btn--sm" to={`/learn/puzzles?opening=${lesson.family}`}>
                 {openingName(lesson.family)} tactics

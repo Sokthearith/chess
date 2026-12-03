@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { premoveTargets } from '../game/premove'
-import { START_FEN, legalTargets, needsPromotion, positionFromFen, tryMove } from '../game/rules'
+import { useOukRules } from '../game/ouk/load'
+import { chessRules, type Rules } from '../game/variants'
 import { useSettings } from '../settings/useSettings'
 import type { MoveIntent, MoveRecord, Position, Promotion, Square } from '../game/types'
 import { onMessage, send, watchGame } from './connection'
 import type { ChatLine, GameView, Side } from './protocol'
 
 /** Every move from the start, as the records the board and move list already understand. */
-export function replay(moves: string[]): MoveRecord[] {
+export function replay(moves: string[], rules: Rules = chessRules): MoveRecord[] {
   const out: MoveRecord[] = []
-  let fen = START_FEN
+  let fen = rules.startFen
   for (const uci of moves) {
-    const res = tryMove(fen, { from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: (uci[4] as Promotion | undefined) ?? undefined })
+    // Ouk's "m" (a fish becoming a neang) is not a choice: the rules add it back.
+    const promotion = /[qrbn]/.test(uci[4] ?? '') ? (uci[4] as Promotion) : undefined
+    const res = rules.tryMove(fen, { from: uci.slice(0, 2), to: uci.slice(2, 4), promotion })
     if (!res) break
     out.push(res.record)
     fen = res.fen
@@ -46,6 +49,11 @@ export function useOnlineGame(id: string) {
   const [premove, setPremove] = useState<MoveIntent | null>(null)
   const premovesOn = useSettings().premoves
   const [viewPly, setViewPly] = useState<number | null>(null)
+  const ouk = view?.variant === 'ouk'
+  const oukRules = useOukRules(ouk)
+  /** The game's rules; null while Ouk's are still loading (the page waits). */
+  const rules: Rules | null = ouk ? oukRules.rules : chessRules
+  const board = rules ?? chessRules
   const [flipped, setFlipped] = useState(false)
   const receivedAt = useRef(0)
 
@@ -101,9 +109,9 @@ export function useOnlineGame(id: string) {
   }, [serverMoves, pending])
   const movesKey = moves.join(' ')
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const history = useMemo(() => replay(moves), [movesKey])
+  const history = useMemo(() => (rules ? replay(moves, rules) : []), [movesKey, rules])
   const plies = history.length
-  const liveFen = plies ? history[plies - 1].fenAfter : START_FEN
+  const liveFen = plies ? history[plies - 1].fenAfter : board.startFen
   const liveTurn: Side = liveFen.split(' ')[1] === 'b' ? 'b' : 'w'
   const isLive = viewPly === null
 
@@ -112,23 +120,24 @@ export function useOnlineGame(id: string) {
     if (viewPly !== null && viewPly >= plies) setViewPly(null)
   }, [plies, viewPly])
 
-  const viewedFen = isLive ? liveFen : viewPly === 0 ? START_FEN : history[viewPly - 1].fenAfter
+  const viewedFen = isLive ? liveFen : viewPly === 0 ? board.startFen : history[viewPly - 1].fenAfter
   const lastIdx = isLive ? plies - 1 : viewPly - 1
   const last = lastIdx >= 0 ? history[lastIdx] : null
   const lastFrom = last?.from
   const lastTo = last?.to
   const position: Position = useMemo(
-    () => positionFromFen(viewedFen, lastFrom && lastTo ? { from: lastFrom, to: lastTo } : null),
-    [viewedFen, lastFrom, lastTo],
+    () => board.positionFromFen(viewedFen, lastFrom && lastTo ? { from: lastFrom, to: lastTo } : null),
+    [board, viewedFen, lastFrom, lastTo],
   )
 
   const you = view?.you ?? null
   const live = view?.status === 'live'
-  const canMove = live && !!you && liveTurn === you && !pending && isLive
-  const canPremove = premovesOn && live && !!you && liveTurn !== you && isLive
+  const canMove = live && !!you && liveTurn === you && !pending && isLive && !!rules
+  // Premoves follow chess movement; Ouk games go without them.
+  const canPremove = premovesOn && !ouk && live && !!you && liveTurn !== you && isLive
   const targets = useMemo(
-    () => (selected && canMove ? legalTargets(liveFen, selected) : selected && canPremove && you ? premoveTargets(liveFen, selected, you) : []),
-    [selected, canMove, canPremove, liveFen, you],
+    () => (selected && canMove ? board.legalTargets(liveFen, selected) : selected && canPremove && you ? premoveTargets(liveFen, selected, you) : []),
+    [board, selected, canMove, canPremove, liveFen, you],
   )
 
   // Clocks: the server's numbers, minus the time since they arrived for the side that is thinking.
@@ -144,9 +153,9 @@ export function useOnlineGame(id: string) {
   const play = useCallback(
     (intent: MoveIntent): boolean => {
       if (!view) return false
-      const res = tryMove(liveFen, intent)
+      const res = board.tryMove(liveFen, intent)
       if (!res) return false
-      const uci = `${res.record.from}${res.record.to}${res.record.promotion ?? ''}`
+      const uci = res.record.uci ?? `${res.record.from}${res.record.to}${res.record.promotion ?? ''}`
       const ply = view.moves.length
       send({ t: 'move', id, uci, ply })
       setPending({ ply, uci })
@@ -154,7 +163,7 @@ export function useOnlineGame(id: string) {
       setPromo(null)
       return true
     },
-    [liveFen, view, id],
+    [board, liveFen, view, id],
   )
 
   // Our turn came with a premove queued: play it now, or drop it if it is no longer legal.
@@ -171,31 +180,36 @@ export function useOnlineGame(id: string) {
     (intent: MoveIntent): boolean => {
       if (canPremove && you) {
         if (!premoveTargets(liveFen, intent.from, you).some((t) => t.to === intent.to)) return false
-        const piece = positionFromFen(liveFen).grid[8 - Number(intent.from[1])]?.['abcdefgh'.indexOf(intent.from[0])]
+        const piece = board.positionFromFen(liveFen).grid[8 - Number(intent.from[1])]?.['abcdefgh'.indexOf(intent.from[0])]
         const lastRank = intent.to[1] === (you === 'w' ? '8' : '1')
         setPremove({ from: intent.from, to: intent.to, promotion: piece?.type === 'p' && lastRank ? 'q' : undefined })
         setSelected(null)
         return true
       }
       if (!canMove) return false
-      if (!intent.promotion && needsPromotion(liveFen, intent)) {
+      if (!intent.promotion && board.needsPromotion(liveFen, intent)) {
         setPromo({ from: intent.from, to: intent.to })
         return true
       }
       return play(intent)
     },
-    [canMove, canPremove, you, liveFen, play],
+    [board, canMove, canPremove, you, liveFen, play],
   )
 
   const promote = useCallback((piece: Promotion) => promo && attemptMove({ ...promo, promotion: piece }), [promo, attemptMove])
 
   return {
     view,
+    /** 'chess' or 'ouk'; and whether the rules to show the game have loaded. */
+    variant: board.variant,
+    rulesState: ouk ? oukRules.status : ('ready' as const),
     gone,
     chat,
     error,
     history,
     plies,
+    /** The live position's FEN (for Ouk it carries the counting fields). */
+    liveFen,
     position,
     liveTurn,
     isLive,

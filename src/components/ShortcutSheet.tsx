@@ -26,7 +26,7 @@ export function ShortcutSheet({ keys }: { keys: [string, string][] }) {
 
   return (
     <>
-      <button type="button" className="btn btn--quiet btn--sm" onClick={open} aria-haspopup="dialog" title="Keyboard shortcuts (?)">
+      <button type="button" className="btn btn--quiet btn--sm keysheet__open" onClick={open} aria-haspopup="dialog" title="Keyboard shortcuts (?)">
         Keys
       </button>
       <dialog

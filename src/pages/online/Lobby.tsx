@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Footer } from '../../components/Footer'
 import { Nav } from '../../components/Nav'
 import { clearError, onMessage, send, subscribeLobby, useOnline } from '../../online/connection'
-import { ONLINE_TIME_CONTROLS, timeControl, type ColorChoice } from '../../online/protocol'
+import { ONLINE_TIME_CONTROLS, VARIANT_NAMES, timeControl, type ColorChoice, type Variant } from '../../online/protocol'
 import { useOffline } from '../../pwa'
 import { FollowingPanel } from './FollowingPanel'
 import { ArenaStrip } from './Tournaments'
@@ -12,13 +12,15 @@ import { playerLabel } from './OnlineGame'
 const PREF_KEY = 'oukplay.online.v1'
 
 interface Prefs {
+  /** Chess or Ouk Chatrang, for quick pairing and friend links alike. */
+  variant: Variant
   rated: boolean
   friendTc: string
   friendColor: ColorChoice
 }
 
 function readPrefs(): Prefs {
-  const d: Prefs = { rated: true, friendTc: '10+0', friendColor: 'random' }
+  const d: Prefs = { variant: 'chess', rated: true, friendTc: '10+0', friendColor: 'random' }
   try {
     return { ...d, ...(JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') as Partial<Prefs>) }
   } catch {
@@ -65,6 +67,9 @@ export function Lobby() {
   const user = online.user
   const guest = !user || user.guest
   const rated = prefs.rated && !guest
+  const variant: Variant = prefs.variant === 'ouk' ? 'ouk' : 'chess'
+  const ouk = variant === 'ouk'
+  const sameVariant = (v?: Variant) => (v ?? 'chess') === variant
 
   useEffect(() => subscribeLobby(), [])
   useEffect(() => clearError, [])
@@ -88,19 +93,19 @@ export function Lobby() {
   }, [seekParam, ratedParam, user, setParams])
 
   const seeking = online.seeking
-  const searched = useSearchClock(seeking ? `${seeking.tc}:${seeking.rated}` : null)
+  const searched = useSearchClock(seeking ? `${seeking.tc}:${seeking.rated}:${seeking.variant ?? 'chess'}` : null)
   const playComputer = () => {
     if (seeking) send({ t: 'seek.cancel' })
     navigate('/play?now')
   }
   const seek = (tc: string) => {
     clearError()
-    if (seeking && seeking.tc === tc && seeking.rated === rated) send({ t: 'seek.cancel' })
-    else send({ t: 'seek', tc, rated })
+    if (seeking && seeking.tc === tc && seeking.rated === rated && sameVariant(seeking.variant)) send({ t: 'seek.cancel' })
+    else send({ t: 'seek', tc, rated, variant })
   }
   const challenge = () => {
     clearError()
-    send({ t: 'challenge', tc: prefs.friendTc, rated, color: prefs.friendColor })
+    send({ t: 'challenge', tc: prefs.friendTc, rated, color: prefs.friendColor, variant })
   }
 
   const lobby = online.lobby
@@ -167,6 +172,20 @@ export function Lobby() {
                 </label>
               </div>
             </div>
+            <div className="seg__row online__variant" role="radiogroup" aria-label="Game — for quick pairing and friend links">
+              {(['chess', 'ouk'] as Variant[]).map((v) => (
+                <label key={v} className={`seg__opt${v === variant ? ' seg__opt--on' : ''}`}>
+                  <input type="radio" className="visually-hidden" name="variant" checked={v === variant} onChange={() => setPrefs({ variant: v })} />
+                  <span className="seg__label">{VARIANT_NAMES[v]}</span>
+                  {v === 'ouk' ? <span className="seg__sub">Cambodian chess</span> : null}
+                </label>
+              ))}
+            </div>
+            {ouk ? (
+              <p className="mono mono--sm mono--mute">
+                Ouk Chatrang has its own rating. New to it? <Link to="/learn/ouk">How the pieces move</Link>
+              </p>
+            ) : null}
             {guest && user ? (
               <p className="mono mono--sm mono--mute">
                 Guests play casual games. <Link to="/login?next=/online">Sign in to play rated</Link>
@@ -174,34 +193,37 @@ export function Lobby() {
             ) : null}
             <ul className="quick__grid">
               {ONLINE_TIME_CONTROLS.map((tc) => {
-                const on = seeking?.tc === tc.id && seeking.rated === rated
-                const waiting = lobby?.seeks.filter((s) => s.tc === tc.id && s.rated === rated && s.by.id !== user?.id).length ?? 0
+                const on = seeking?.tc === tc.id && seeking.rated === rated && sameVariant(seeking.variant)
+                const waiting = lobby?.seeks.filter((s) => s.tc === tc.id && s.rated === rated && sameVariant(s.variant) && s.by.id !== user?.id).length ?? 0
                 return (
                   <li key={tc.id}>
                     <button type="button" className={`quick__tile${on ? ' quick__tile--on' : ''}`} aria-pressed={on} onClick={() => seek(tc.id)} disabled={!!playingNow}>
                       <span className="quick__tc display">
                         {tc.minutes} + {tc.increment}
                       </span>
-                      <span className="mono mono--sm">{on ? `Searching — ${clockText(searched ?? 0)} · tap to stop` : cap(tc.speed)}</span>
+                      {on ? (
+                        <span className="quick__search mono mono--sm">
+                          <span>Searching — {clockText(searched ?? 0)}</span>
+                          <span className="quick__stop">tap to stop</span>
+                        </span>
+                      ) : (
+                        <span className="mono mono--sm">{ouk ? 'Ouk' : cap(tc.speed)}</span>
+                      )}
                       {!on && waiting ? <span className="quick__wait mono mono--sm">{waiting} waiting</span> : null}
                     </button>
+                    {on && searched !== null && searched >= 30 ? (
+                      <button type="button" className="link-button quick__fallback mono mono--sm" onClick={playComputer}>
+                        Quiet? Play the computer
+                      </button>
+                    ) : null}
                   </li>
                 )
               })}
             </ul>
             {seeking ? (
               <p className="mono mono--sm waiting-dot" role="status">
-                Looking for a {seeking.rated ? 'rated' : 'casual'} {seeking.tc} opponent
+                Looking for a {seeking.rated ? 'rated' : 'casual'} {seeking.tc} {seeking.variant === 'ouk' ? 'Ouk Chatrang ' : ''}opponent
                 {seeking.rated ? ' near your rating' : ''}. Keep this tab open.
-                {searched !== null && searched >= 30 ? (
-                  <>
-                    {' '}
-                    Quiet right now?{' '}
-                    <button type="button" className="link-button" onClick={playComputer}>
-                      Play the computer instead
-                    </button>
-                  </>
-                ) : null}
               </p>
             ) : null}
           </div>
@@ -241,7 +263,10 @@ export function Lobby() {
                 ))}
               </div>
             </fieldset>
-            <p className="mono mono--sm mono--mute">{rated ? 'Rated — both of you need accounts.' : 'Casual — no rating change. Anyone can join.'}</p>
+            <p className="mono mono--sm mono--mute">
+              {ouk ? 'Ouk Chatrang — ' : ''}
+              {rated ? 'Rated — both of you need accounts.' : 'Casual — no rating change. Anyone can join.'}
+            </p>
             <button type="submit" className="btn setup__start" disabled={!!playingNow}>
               Create a link
             </button>
@@ -262,6 +287,7 @@ export function Lobby() {
                     <li key={s.id} className="lobby-row">
                       <span className="lobby-row__who mono">{playerLabel(s.by)}</span>
                       <span className="mono mono--sm mono--mute">
+                        {s.variant === 'ouk' ? <span className="tag-ouk">Ouk</span> : null}
                         {s.tc} {s.rated ? 'rated' : 'casual'}
                       </span>
                       <button type="button" className="btn btn--sm" disabled={blocked} title={s.rated && guest ? 'Sign in to play rated games' : undefined} onClick={() => send({ t: 'seek.accept', id: s.id })}>
@@ -293,6 +319,7 @@ export function Lobby() {
                       {playerLabel(g.white)} v {playerLabel(g.black)}
                     </span>
                     <span className="mono mono--sm mono--mute">
+                      {g.variant === 'ouk' ? <span className="tag-ouk">Ouk</span> : null}
                       {g.tc} {g.rated ? 'rated' : 'casual'} — move {Math.floor(g.plies / 2) + 1}
                       {g.spectators ? ` — ${g.spectators} watching` : ''}
                     </span>

@@ -7,6 +7,8 @@ export type Square = string
 export interface PieceOn {
   type: PieceType
   color: Color
+  /** Ouk Chatrang: a fish that reached the sixth rank and now moves as a neang. */
+  promoted?: boolean
 }
 
 export interface MoveIntent {
@@ -23,6 +25,8 @@ export interface MoveRecord {
   captured?: PieceType
   promotion?: Promotion
   fenAfter: string
+  /** The move in long algebraic notation, when the rules give one (Ouk Chatrang: c5c6m). */
+  uci?: string
 }
 
 export type GameStatus = 'playing' | 'checkmate' | 'stalemate' | 'draw' | 'resigned' | 'timeout'

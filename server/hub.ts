@@ -9,6 +9,7 @@ import { PROVISIONAL_RD } from './glicko.ts'
 import {
   SPEEDS,
   timeControl,
+  variantOf,
   type ClientMessage,
   type FollowEntry,
   type IncomingChallenge,
@@ -18,6 +19,7 @@ import {
   type SeekInfo,
   type ServerMessage,
   type UserInfo,
+  type Variant,
 } from '../src/online/protocol.ts'
 
 interface Seek {
@@ -354,14 +356,14 @@ export class Hub implements RoomHost, ArenaHost {
         conn.lobby = false
         return
       case 'seek':
-        return fail(this.seek(conn.identity, String(msg.tc), Boolean(msg.rated)))
+        return fail(this.seek(conn.identity, String(msg.tc), Boolean(msg.rated), variantOf(msg.variant)))
       case 'seek.cancel':
         this.cancelSeek(conn.identity.id)
         return
       case 'seek.accept':
         return fail(this.acceptSeek(conn.identity, String(msg.id)))
       case 'challenge':
-        return fail(this.challenge(conn, String(msg.tc), Boolean(msg.rated), msg.color, typeof msg.to === 'string' ? msg.to : undefined))
+        return fail(this.challenge(conn, String(msg.tc), Boolean(msg.rated), msg.color, typeof msg.to === 'string' ? msg.to : undefined, variantOf(msg.variant)))
       case 'challenge.decline': {
         const room = roomFor(msg.id)
         if (room && room.status === 'waiting' && room.target?.id === conn.identity.id) this.closeChallenge(room, true)
@@ -447,14 +449,14 @@ export class Hub implements RoomHost, ArenaHost {
     return live ? 'Finish your current game first.' : null
   }
 
-  seek(identity: Identity, tcId: string, rated: boolean): string | null {
+  seek(identity: Identity, tcId: string, rated: boolean, variant: Variant = 'chess'): string | null {
     const tc = timeControl(tcId)
     if (!tc) return 'Unknown time control.'
     if (rated && identity.guest) return 'Sign in to play rated games.'
     const busy = this.busy(identity)
     if (busy) return busy
     this.cancelSeek(identity.id, false)
-    const info: SeekInfo = { id: newId(), by: playerInfo(identity, tc), tc: tc.id, rated, createdAt: Date.now() }
+    const info: SeekInfo = { id: newId(), by: playerInfo(identity, tc, variant), tc: tc.id, rated, variant: variant === 'chess' ? undefined : variant, createdAt: Date.now() }
     this.seeks.set(info.id, { info, identity, tc })
     this.toUser(identity.id, { t: 'seeking', seek: info })
     this.matchmake()
@@ -500,7 +502,7 @@ export class Hub implements RoomHost, ArenaHost {
       for (let j = i + 1; j < list.length; j++) {
         const b = list[j]
         if (used.has(b.info.id) || a.identity.id === b.identity.id) continue
-        if (a.info.tc !== b.info.tc || a.info.rated !== b.info.rated) continue
+        if (a.info.tc !== b.info.tc || a.info.rated !== b.info.rated || variantOf(a.info.variant) !== variantOf(b.info.variant)) continue
         if (!this.canMeet(a.identity.id, b.identity.id)) continue
         if (a.info.rated) {
           const gap = Math.abs((a.info.by.rating ?? 1500) - (b.info.by.rating ?? 1500))
@@ -517,14 +519,14 @@ export class Hub implements RoomHost, ArenaHost {
   pair(s: Seek, opponent: Identity) {
     this.cancelSeek(s.identity.id)
     this.cancelSeek(opponent.id)
-    const room = new GameRoom(this.freshId(), s.tc, s.info.rated, this)
+    const room = new GameRoom(this.freshId(), s.tc, s.info.rated, this, variantOf(s.info.variant))
     this.rooms.set(room.id, room)
     room.start(s.identity, opponent, 'random')
   }
 
   /* ----------------------------------------------------------- challenges */
 
-  challenge(conn: Conn, tcId: string, rated: boolean, color: unknown, to?: string): string | null {
+  challenge(conn: Conn, tcId: string, rated: boolean, color: unknown, to?: string, variant: Variant = 'chess'): string | null {
     const tc = timeControl(tcId)
     if (!tc) return 'Unknown time control.'
     if (rated && conn.identity.guest) return 'Sign in to play rated games.'
@@ -546,7 +548,7 @@ export class Hub implements RoomHost, ArenaHost {
         if (room.status === 'waiting' && room.target && room.creator?.id === conn.identity.id) this.closeChallenge(room)
       }
     }
-    const room = GameRoom.challenge(this.freshId(), tc, rated, conn.identity, choice, this)
+    const room = GameRoom.challenge(this.freshId(), tc, rated, conn.identity, choice, this, variant)
     room.target = target
     this.rooms.set(room.id, room)
     conn.send({ t: 'challenge.created', id: room.id })
@@ -554,8 +556,14 @@ export class Hub implements RoomHost, ArenaHost {
     return null
   }
 
+  /** Forget a room, freeing its rules (an Ouk board lives in wasm memory). */
+  dropRoom(id: string) {
+    this.rooms.get(id)?.rules.dispose()
+    this.rooms.delete(id)
+  }
+
   incomingOf(room: GameRoom): IncomingChallenge {
-    return { id: room.id, from: room.creator!, tc: room.tc.id, rated: room.rated, color: room.colorChoice }
+    return { id: room.id, from: room.creator!, tc: room.tc.id, rated: room.rated, color: room.colorChoice, variant: room.variant === 'chess' ? undefined : room.variant }
   }
 
   /** End a waiting challenge (cancelled, declined or expired) and clear it from the target's screen. */
@@ -567,8 +575,8 @@ export class Hub implements RoomHost, ArenaHost {
     room.broadcast()
     if (room.target) this.toUser(room.target.id, { t: 'challenge.gone', id: room.id })
     // Keep a declined one a moment so the sender's page can say so.
-    if (declined) setTimeout(() => this.rooms.delete(room.id), 60_000).unref()
-    else this.rooms.delete(room.id)
+    if (declined) setTimeout(() => this.dropRoom(room.id), 60_000).unref()
+    else this.dropRoom(room.id)
   }
 
   acceptChallenge(identity: Identity, room: GameRoom): string | null {
@@ -605,7 +613,7 @@ export class Hub implements RoomHost, ArenaHost {
     if (room.rated) for (const p of [room.white!, room.black!]) this.toUser(p.id, { t: 'hello', user: userInfo(identityOf(p)) })
     if (room.result?.reason === 'aborted') {
       // An aborted game never existed; keep it a moment so the players see why.
-      setTimeout(() => this.rooms.delete(room.id), 60_000).unref()
+      setTimeout(() => this.dropRoom(room.id), 60_000).unref()
     }
     this.lobbyChanged()
   }
@@ -613,7 +621,7 @@ export class Hub implements RoomHost, ArenaHost {
   rematch(room: GameRoom): GameRoom | null {
     if (this.liveByUser.has(room.white!.id) || this.liveByUser.has(room.black!.id)) return null
     if (this.blockedPair(room.white!.id, room.black!.id)) return null
-    const next = new GameRoom(this.freshId(), room.tc, room.rated, this)
+    const next = new GameRoom(this.freshId(), room.tc, room.rated, this, room.variant)
     this.rooms.set(next.id, next)
     next.start(identityOf(room.black!), identityOf(room.white!), 'w')
     return next
@@ -679,7 +687,7 @@ export class Hub implements RoomHost, ArenaHost {
       if (n) console.log(`deleted ${n} old chat line(s)`)
     }
     for (const [id, room] of this.rooms) {
-      if (room.status === 'ended' && now - room.endedAt > ENDED_KEEP_MS && room.watchers.size === 0) this.rooms.delete(id)
+      if (room.status === 'ended' && now - room.endedAt > ENDED_KEEP_MS && room.watchers.size === 0) this.dropRoom(id)
       if (room.status === 'waiting' && now - room.createdAt > (room.target ? DIRECT_KEEP_MS : CHALLENGE_KEEP_MS)) this.closeChallenge(room)
     }
   }
@@ -709,7 +717,7 @@ export class Hub implements RoomHost, ArenaHost {
     const games: LiveGameSummary[] = []
     for (const r of this.rooms.values()) {
       if (r.status !== 'live') continue
-      games.push({ id: r.id, white: r.white!, black: r.black!, tc: r.tc.id, rated: r.rated, plies: r.moves.length, spectators: r.spectatorCount() })
+      games.push({ id: r.id, white: r.white!, black: r.black!, tc: r.tc.id, rated: r.rated, variant: r.variant === 'chess' ? undefined : r.variant, plies: r.moves.length, spectators: r.spectatorCount() })
     }
     const strength = (g: LiveGameSummary) => (g.white.rating ?? 1200) + (g.black.rating ?? 1200)
     games.sort((a, b) => strength(b) - strength(a))

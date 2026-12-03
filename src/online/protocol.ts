@@ -5,8 +5,16 @@
  */
 
 export type Side = 'w' | 'b'
-export type Speed = 'bullet' | 'blitz' | 'rapid' | 'classical'
-export const SPEEDS: Speed[] = ['bullet', 'blitz', 'rapid', 'classical']
+/** Ratings are kept per chess speed, plus one for Ouk Chatrang at any clock. */
+export type Speed = 'bullet' | 'blitz' | 'rapid' | 'classical' | 'ouk'
+export const SPEEDS: Speed[] = ['bullet', 'blitz', 'rapid', 'classical', 'ouk']
+export const SPEED_NAMES: Record<Speed, string> = { bullet: 'Bullet', blitz: 'Blitz', rapid: 'Rapid', classical: 'Classical', ouk: 'Ouk Chatrang' }
+
+/** The game being played: chess, or Ouk Chatrang (Cambodian chess, Fairy-Stockfish's "cambodian"). */
+export type Variant = 'chess' | 'ouk'
+export const VARIANTS: Variant[] = ['chess', 'ouk']
+export const VARIANT_NAMES: Record<Variant, string> = { chess: 'Chess', ouk: 'Ouk Chatrang' }
+export const variantOf = (v: unknown): Variant => (v === 'ouk' ? 'ouk' : 'chess')
 
 export interface OnlineTimeControl {
   id: string
@@ -22,6 +30,11 @@ export function speedOf(minutes: number, increment: number): Speed {
   if (est < 480) return 'blitz'
   if (est < 1500) return 'rapid'
   return 'classical'
+}
+
+/** The rating a game counts for: its speed in chess, or the one Ouk rating. */
+export function ratingKey(tc: OnlineTimeControl, variant: Variant = 'chess'): Speed {
+  return variant === 'ouk' ? 'ouk' : tc.speed
 }
 
 const tc = (minutes: number, increment: number): OnlineTimeControl => ({
@@ -102,6 +115,8 @@ export interface SeekInfo {
   by: PlayerInfo
   tc: string
   rated: boolean
+  /** Absent means chess. */
+  variant?: Variant
   createdAt: number
 }
 
@@ -111,6 +126,7 @@ export interface LiveGameSummary {
   black: PlayerInfo
   tc: string
   rated: boolean
+  variant?: Variant
   plies: number
   spectators: number
 }
@@ -125,6 +141,8 @@ export type EndReason =
   | 'repetition'
   | 'insufficient'
   | 'fifty-move'
+  /** Ouk Chatrang: the side ahead did not mate within the count. */
+  | 'counting'
   | 'abandoned'
   | 'aborted'
 
@@ -142,11 +160,13 @@ export interface GameView {
   status: GameStatus
   tc: string
   rated: boolean
+  /** Absent means chess. */
+  variant?: Variant
   /** Waiting challenges only: who made it and which side they asked for; `to` for a challenge sent to one player. */
   challenge?: { by: PlayerInfo; color: ColorChoice; to?: string; declined?: boolean }
   white: PlayerInfo | null
   black: PlayerInfo | null
-  /** Every move so far in long algebraic notation (e2e4, e7e8q). */
+  /** Every move so far in long algebraic notation (e2e4, e7e8q; in Ouk a promotion is c5c6m). */
   moves: string[]
   /** The mover's clock (ms) after each move, one per entry in `moves` (may be empty for old games). */
   times: number[]
@@ -180,6 +200,7 @@ export interface IncomingChallenge {
   tc: string
   rated: boolean
   color: ColorChoice
+  variant?: Variant
 }
 
 /** Someone you follow, as the lobby shows them. */
@@ -206,11 +227,11 @@ export type ClientMessage =
   | { t: 'lag'; n: number }
   | { t: 'lobby.sub' }
   | { t: 'lobby.unsub' }
-  | { t: 'seek'; tc: string; rated: boolean }
+  | { t: 'seek'; tc: string; rated: boolean; variant?: Variant }
   | { t: 'seek.cancel' }
   | { t: 'seek.accept'; id: string }
   /** A challenge link, or with `to` a challenge sent straight to one signed-in player who is online. */
-  | { t: 'challenge'; tc: string; rated: boolean; color: ColorChoice; to?: string }
+  | { t: 'challenge'; tc: string; rated: boolean; color: ColorChoice; to?: string; variant?: Variant }
   | { t: 'challenge.decline'; id: string }
   | { t: 'challenge.accept'; id: string }
   | { t: 'challenge.cancel'; id: string }
@@ -262,6 +283,7 @@ export const REASON_WORDS: Record<EndReason, string> = {
   repetition: 'threefold repetition',
   insufficient: 'insufficient material',
   'fifty-move': 'the fifty-move rule',
+  counting: 'the counting rule',
   abandoned: 'abandonment',
   aborted: 'abort',
 }
@@ -277,6 +299,7 @@ export interface GameSummary {
   blackRating: number | null
   tc: string
   rated: boolean
+  variant?: Variant
   winner: Side | null
   reason: EndReason
   plies: number

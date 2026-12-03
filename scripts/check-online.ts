@@ -381,6 +381,7 @@ async function main() {
   await moderation()
   await social()
   await arenas()
+  await oukChatrang()
 
   await stopServer()
 }
@@ -731,6 +732,89 @@ async function arenas() {
   check((await boss2.http(`/api/tournaments/${id}/cancel`, { method: 'POST' })).status === 400, 'a started arena cannot be cancelled')
   check((await boss2.http(`/api/tournaments/${String(later.body.id)}/cancel`, { method: 'POST' })).status === 200, 'an upcoming arena can be cancelled')
   look.close()
+}
+
+/** Ouk Chatrang online: its own seeks and rating, its own rules, rematch and restart; and the computer endpoint. */
+async function oukChatrang() {
+  console.log('ouk chatrang')
+  const OUK_START = 'rnsmksnr/8/pppppppp/8/8/PPPPPPPP/8/RNSKMSNR w DEde - 0 1'
+  const login = async (name: string) => {
+    const c = new Client()
+    await c.http('/api/login', { method: 'POST', body: { username: name, password: 'long enough pw' } })
+    await c.connect()
+    return c
+  }
+  const ann = await account('ann_ouk')
+  const bob = await account('bob_ouk')
+
+  // A chess seek and an Ouk seek at the same clock never meet.
+  ann.send({ t: 'seek', tc: '3+0', rated: true })
+  bob.send({ t: 'seek', tc: '3+0', rated: true, variant: 'ouk' })
+  check(await silent(ann, (m) => m.t === 'start', 4500), 'a chess seek and an Ouk seek are not paired')
+  const lobby = new Client()
+  await lobby.connect()
+  lobby.send({ t: 'lobby.sub' })
+  const seen = await lobby.next<{ t: 'lobby'; seeks: { variant?: string; by: { name: string } }[] }>((m) => m.t === 'lobby' && m.seeks.length >= 2)
+  check(seen.seeks.some((x) => x.by.name === 'bob_ouk' && x.variant === 'ouk'), 'the lobby marks Ouk seeks')
+  lobby.close()
+  ann.send({ t: 'seek', tc: '3+0', rated: true, variant: 'ouk' })
+  const sa = await ann.next<{ t: 'start'; id: string }>((m) => m.t === 'start')
+  const sb = await bob.next<{ t: 'start'; id: string }>((m) => m.t === 'start')
+  check(sa.id === sb.id, 'two Ouk seeks are paired')
+  ann.send({ t: 'watch', id: sa.id })
+  bob.send({ t: 'watch', id: sa.id })
+  const g = await ann.game(sa.id, (v) => v.connected.w && v.connected.b)
+  check(g.variant === 'ouk', 'the game is Ouk Chatrang')
+  const white = g.you === 'w' ? ann : bob
+  const black = white === ann ? bob : ann
+
+  white.send({ t: 'move', id: sa.id, uci: 'e2e4', ply: 0 })
+  check(/not legal/.test((await white.next<{ t: 'error'; message: string }>((m) => m.t === 'error')).message), 'a chess opening move is not legal in Ouk')
+  white.send({ t: 'move', id: sa.id, uci: 'e3e5', ply: 0 })
+  check(/not legal/.test((await white.next<{ t: 'error'; message: string }>((m) => m.t === 'error')).message), 'a fish never moves two squares')
+  // The king's one-time leap, a fish capture, and a neang move.
+  await play(sa.id, white, black, ['d1b2', 'd6d5', 'e3e4', 'd5e4', 'f3f4'])
+  const mid = await black.game(sa.id, (v) => v.moves.length === 5)
+  check(mid.moves.join(' ') === 'd1b2 d6d5 e3e4 d5e4 f3f4' && mid.status === 'live', 'Ouk moves are played: the king leaps, a fish takes')
+  black.send({ t: 'resign', id: sa.id })
+  const over = await white.game(sa.id, (v) => v.status === 'ended')
+  check(over.result?.winner === g.you && over.result?.reason === 'resignation' && !!over.result?.ratingDiff, 'the Ouk game ends and is rated')
+  const prof = (await ann.http('/api/users/ann_ouk')).body as unknown as Profile
+  check(prof.ratings.ouk.games === 1 && prof.ratings.blitz.games === 0, 'it counts for the Ouk rating, not blitz')
+  check(prof.games[0]?.variant === 'ouk', 'the profile lists it as Ouk')
+
+  // Rematch: still Ouk. Then a restart in the middle of it.
+  ann.send({ t: 'rematch', id: sa.id, accept: true })
+  bob.send({ t: 'rematch', id: sa.id, accept: true })
+  const re = await ann.game(sa.id, (v) => !!v.rematchId)
+  const rid = re.rematchId!
+  ann.send({ t: 'watch', id: rid })
+  bob.send({ t: 'watch', id: rid })
+  const r1 = await ann.game(rid, (v) => v.status === 'live')
+  check(r1.variant === 'ouk', 'the rematch is Ouk too')
+  const rw = r1.you === 'w' ? ann : bob
+  const rb = rw === ann ? bob : ann
+  await play(rid, rw, rb, ['e1d2', 'd8e7'])
+  for (const c of [ann, bob]) c.close()
+  await stopServer()
+  await startServer()
+  const a2 = await login('ann_ouk')
+  const b2 = await login('bob_ouk')
+  a2.send({ t: 'watch', id: rid })
+  b2.send({ t: 'watch', id: rid })
+  const back = await a2.game(rid, (v) => v.status === 'live')
+  check(back.variant === 'ouk' && back.moves.join(' ') === 'e1d2 d8e7', 'a live Ouk game survives a restart')
+  const w2 = (back.you === 'w' ? a2 : b2)
+  w2.send({ t: 'move', id: rid, uci: 'e3e4', ply: 2 })
+  check((await a2.game(rid, (v) => v.moves.length === 3)).moves[2] === 'e3e4', 'and goes on with Ouk rules')
+  for (const c of [a2, b2]) c.close()
+
+  // The computer opponent.
+  const guest = new Client()
+  const best = await guest.http('/api/ouk/move', { method: 'POST', body: { fen: OUK_START, skill: 0, depth: 3 } })
+  check(best.status === 200 && /^[a-h][1-8][a-h][1-8]m?$/.test(String(best.body.move)), `the computer answers an Ouk position (${String(best.body.move)})`)
+  const bad = await guest.http('/api/ouk/move', { method: 'POST', body: { fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1' } })
+  check(bad.status === 400, 'it refuses a position that is not Ouk')
 }
 
 main()

@@ -489,10 +489,22 @@ The user chose bold but on-brand, so celebrations are typographic, with no confe
 - **Draw**: the celebration in ink only.
 - **You lost**: no celebration. The card fades in as before, and the copy stays plain ("Checkmate on move 31").
 
-The card's buttons:
-- **Rematch**, plus **Easier** / **Harder** (level ±1, which also becomes the saved level).
-- **Review game**, **View board** (hides the card; "Show result" in the controls brings it back), and **New setup**.
-- After a loss, **Take back last move** reopens the game and marks it *assisted*.
+The card's buttons (revised 2026-12-04 after the impeccable critique): **at most three buttons, chosen for how the game went**, then one quiet line of underlined mono links.
+
+| Outcome | Buttons (first one filled) | Link line |
+|---|---|---|
+| You win | Rematch · Harder · Review game | View board · New setup · Save game |
+| You lost by mate | **Take back last move** · Rematch · Easier | Review game · View board · New setup · Save game |
+| You lost otherwise | Rematch · Easier | Review game · View board · New setup · Save game |
+| Draw, or a friend game | Rematch · Review game | View board · New setup · Save game |
+| Online | Rematch · New opponent · Review game | View board (and **Play the computer instead** on an aborted game) |
+
+- Easier and Harder move the level by one and save it. Take back reopens the game and marks it *assisted*. View board hides the card; "Show result" in the controls brings it back.
+- **You win** keeps the slam's red rule (a 0.1em `--color-accent` bar under the headline, drawn with `::after`, not a shadow). **You lost** is set a size smaller than the other two.
+- Link-line links are 44px tall tap targets.
+- **On phones** (under 48rem) the card docks under the board instead of covering it, so you can still see how the game ended.
+- Once the game is over, the sidebar drops Hint, Take back, Draw and Resign, and hides its own Review game while the card is open.
+- The same words are used in Play and online games: "You win / You lost / Draw" and "Checkmate on move 31". The move number counts from the starting position.
 
 The XP earned shows as one mono line under the reason: `+25 XP — first win at level 4`.
 
@@ -543,7 +555,7 @@ The old `end` bells stay for a decisive friend game on one device (there is no "
 **Review**
 - While Stockfish grades, a 3px ink rule fills across the top of the board, the scan to four fifths and the deep check the rest. It is a `progressbar`; the corner text stays.
 - **Prev key move / Next key move** buttons (also Shift+← / →) jump between the bottom side's blunders, misses, mistakes, inaccuracies, brilliant moves and great moves. Flip to follow the other player.
-- When the review is done and the bottom side has mistakes, misses or blunders (inaccuracies if there are none), a filled **Retry your mistakes (N)** button opens Retry (`src/pages/ReviewRetry.tsx`). This is the play frame with:
+- When the review is done, each player who has mistakes, misses or blunders (inaccuracies if there are none) gets a filled **Retry 2 mistakes** or **Retry 1 inaccuracy** button, named with the real grade word. It sits under that player's summary line, next to their accuracy, so it is in view whichever way the board faces. (Revised 2026-12-04; it used to sit in the bottom control row and only for the bottom side.) It opens Retry (`src/pages/ReviewRetry.tsx`). This is the play frame with:
   - corners: `RETRY — 1 OF 3`, `YOU PLAY — BLACK`, `FOUND FIRST TRY — 0 OF 3`, `ENGINE ARROW — HIDDEN`;
   - the position before the mistake, with the opponent's last move marked;
   - a prompt such as "In the game you played Nf6, an inaccuracy. Find a better move."
@@ -575,6 +587,21 @@ The old `end` bells stay for a decisive friend game on one device (there is no "
   - The provisional `?` has a "New rating" tooltip.
   - A one-time premove tip sits under the status line ("Got it" dismisses it for good).
 - `.link-button` is a plain button styled as underlined running text, for actions inside sentences.
+
+**Critique fixes (added 2026-12-04).** An impeccable critique of this section scored 27/40. The card table above and the Retry placement come from it. The other fixes:
+- **Keys:** Play gains **H** hint, **F** flip and **R** rematch (once the game is over), all listed in its Keys sheet. In Puzzles, **N** no longer throws away a live puzzle; Skip does that on purpose. The Keys button hides on touch screens (`hover: none`).
+- **Puzzles:** the armed Solution button stays short (**Show it?**, filled) and the warning goes on a line under the controls ("Press again to see it — it counts as a miss"), so the buttons don't jump.
+- **Toasts wait for a celebration.** `holdToasts(ms)` in `src/learn/toasts.ts` holds new toasts while a `Celebration` is on the board, then lets them through together. A puzzle that is about to cheer holds its own XP toast too.
+- **Retry:** the headline says "Played it" (not "Found it") when the answer was shown first, and the prompt names the side ("In the game Black played Nf6"), since either player's moves can be retried.
+- **Lobby:**
+  - After 30 s, "Quiet? Play the computer" sits directly under the tile you are searching on.
+  - The tile's two lines are `Searching — 0:42` and `tap to stop`.
+  - Its pulse dips only to 0.72 opacity, which keeps the 11px text above 4.5:1.
+  - The Rated / Casual switch and the empty-list link are 44px tall.
+- **Online:** the premove tip waits until you have made your first move. The first-move countdown in the status line is no longer muted.
+- **Learn tabs:** on a phone the strip scrolls the current tab into view.
+- **Case:** long sentences set in mono (the drawing hint, the empty lobby) use sentence case. Mono caps are for labels.
+- The slam's red underline is drawn with `::after` too, so nothing in §19 uses a shadow.
 
 ## 20. Block, report, moderate (added 2026-12-03)
 
@@ -614,7 +641,7 @@ ROADMAP.md Phase 5. No new colours: everything is ink, paper and paper-2, and th
   - A status strip with an ink left rule: "Ready — Black to move", or the plain-words reason the position cannot be played (`positionProblem` in rules.ts).
   - **Play from here** (solid) and **Explore with Stockfish** (quiet). The URL always holds the FEN, so a reload or a shared link brings the position back.
 - **Playing from a set-up position:** `/play?fen=` shows the set-up position in the preview, with a dashed note: "From a set-up position — Black to move. No XP for these games. Edit it or use the normal start". These games pay no XP, so nobody can farm a won position. Move numbers, the move list (an empty "…" cell when Black starts), the corner and the PGN (`[SetUp]`/`[FEN]`, "30... Kd7") all follow the FEN. Rematch keeps the position, and Reset goes back to it, not to the usual start.
-- **Explore a position** (`/analysis/fen?fen=`; with no FEN, the start, titled "Opening explorer"): the review page in explore mode. There is no grading, accuracy, graph or move list. The corners read Explore, To move and "free — move any piece", and Edit position goes back to the editor. The Analysis page has a FEN box under the PGN form, with links to the explorer and the editor.
+- **Explore a position** (`/analysis/fen?fen=`; with no FEN, the start, titled "Opening explorer"): the review page in explore mode. There is no grading, accuracy, graph or move list. The corners read Explore, To move and "free — move any piece", and Edit position goes back to the editor. The Analysis page has a FEN box under the PGN form, with links to the explorer and the editor. Opening lessons (`/learn/openings/:id`) also link to it: a quiet **Explore this position** button beside Analyse this line opens the explorer at the position on the board (added 2026-12-03).
 - **Book panel** (every review page, under the engine lines; after the controls on phones): a small mono "BOOK" heading with the current opening's ECO and name on the right, or "Out of book". Below it, a ruled list of book moves: bold SAN, the opening name, and a muted "11 lines". Eight are shown; "All 18 book moves" shows the rest, and a tap plays the move as a variation. Moves are ranked by how many named replies follow, and the panel says plainly that this is not popularity, because the site has no games database.
 - **Installable app:** `manifest.webmanifest`, with the crosshair mark as icons (ink on cream; the maskable one has the mark at 72%), and shortcuts to Play, Online, Puzzles and Analyse. `public/sw.js` precaches what the build lists: every chunk (the lazy puzzle and opening-book chunks included), the engine and the icons. So the computer, puzzles, lessons and analysis work offline.
   - A new version shows an ink bar above the nav: "New version — Oukplay has been updated. Reload to use it…", with Reload (paper) and Later (outlined).
@@ -639,3 +666,12 @@ ROADMAP.md Phase 6. No new colours. "On fire" is shown with ink, not red, becaus
     - On phones the sheet drops under the name.
 - **Arena games:** the game page's top-left corner reads "Arena — Friday night blitz — 3 + 0 rated blitz". The result card has no Rematch. It says "Your next arena game starts by itself in a few seconds — stay on this page or the arena's", and offers "Back to the arena" in place of New opponent.
 - **Lobby strip:** under the lobby's head, a strip between two ink rules: "ARENAS —", then live arenas as ink-filled tags ("3 + 0 — on now, 6 in") and the next one or two upcoming as outlined tags, then "All arenas". When nothing is planned, it says "none running right now".
+
+## 24. Ouk Chatrang (added 2026-12-04)
+
+ROADMAP.md Phase 7. No new colours; red stays on the board's signals only.
+
+- **Pieces** (`src/board/oukPieces.ts`): an original set drawn for this site, on the same 45-unit grid and with the same fill and detail strokes as the silhouette chess set, so every theme's piece colours apply. King: a stupa with a finial. Neang: a lotus bud. Kol: a stepped pagoda. Horse: the chess horse. Boat: a hull with a cabin roof. Fish: a low shell. A promoted fish is the neang with a small bud on its tip. Themes whose pieces are letters, pixels or glyphs show Ouk letters (K, M, S, N, R, P), with a dot after a promoted fish's letter. Screen readers hear "white neang on e1", "white promoted fish".
+- **Choosing the game:** a "Game" segmented control heads the Play setup (Chess / Ouk Chatrang, "Cambodian chess" as its sub-line) and the lobby's quick pairing. Choosing Ouk adds one plain note under it with a link to the rules page; the lobby's clock tiles say "Ouk" under the time. Ouk seeks and games in the lobby lists carry a small ink "Ouk" tag.
+- **During a game:** the top-left corner reads "Ouk — move 3"; the computer is named Fairy-Stockfish ("on the server" in the corner). While the counting rule runs, the status line adds "— counting, 12 moves left to mate". No eval bar, hints, premoves or review.
+- **Rules page** (`/learn/ouk`): a learn breadcrumb, "Ouk Chatrang" as h1, one lead paragraph, then Play the computer (solid) and Play online (quiet), which open those pages already set to Ouk. Then the start position (a 22rem board beside its paragraph; stacked on phones), "The pieces" as a grid of cards (auto-fill, 17rem min): each a 2px ink rule, a small live board with the piece already selected and its moves dotted, the name in the display face, a mono line ("Kol (the pillar) — like a bishop that only steps"), and two or three sentences. Moving a piece shows "Put it back". "How a game ends" is a two-column definition list (one column on phones). A muted mono credit names Fairy-Stockfish and its licence.

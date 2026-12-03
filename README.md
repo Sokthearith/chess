@@ -25,7 +25,7 @@ npm run check:premove  # premove target squares for every piece
 
 ## Online play and deploying
 
-Everything online runs in one Node process (`server/`, Node 22.18+ loads the TypeScript directly): it serves `dist/`, a small JSON API (`/api/me`, `/api/register`, `/api/login`, `/api/logout`, `/api/recover`, `/api/password`, `/api/recovery-code`, `/api/users/:name`) and the game WebSocket at `/ws`. The protocol is typed once in `src/online/protocol.ts` and shared by both sides. Games are server-authoritative: chess.js on the server validates every move and owns the clocks; the browser only shows its own move early.
+Everything online runs in one Node process (`server/`, Node 22.18+ loads the TypeScript directly): it serves `dist/`, a small JSON API (`/api/me`, `/api/register`, `/api/login`, `/api/logout`, `/api/recover`, `/api/password`, `/api/recovery-code`, `/api/users/:name`) and the game WebSocket at `/ws`. The protocol is typed once in `src/online/protocol.ts` and shared by both sides. Games are server-authoritative: the server validates every move (chess.js for chess, ffish for Ouk Chatrang, behind `server/referee.ts`) and owns the clocks; the browser only shows its own move early.
 
 | File | Owns |
 |---|---|
@@ -50,7 +50,9 @@ Everything online runs in one Node process (`server/`, Node 22.18+ loads the Typ
 
 **Password reset without email.** Sign-up hands out a one-time recovery code (stored as an scrypt hash, like the password). "Forgot your password?" on `/login` takes the username, the code and a new password; it signs out every session, closes the account's sockets and issues a new code. `/account` changes the password (other devices are signed out) or makes a new code.
 
-Not built yet: reporting/blocking and moderation, anti-cheat. Planned next: blocks/reports and a moderator page, on-demand engine checks for reported players, leaderboards and rating graphs (the rating history is already being saved), and Ouk Chatrang. Details and planned tables are in [`ROADMAP.md`](ROADMAP.md).
+**Ouk Chatrang** (Cambodian chess) runs on Fairy-Stockfish's `cambodian` variant. The rules come from `ffish-es6` on both sides: the browser loads it (and its 0.9 MB wasm) only when an Ouk game or `/learn/ouk` opens; the server loads it at boot. The Ouk computer is `fairy-stockfish-nnue.wasm` on the server, behind `POST /api/ouk/move` (one search at a time, a short queue, rate-limited), because that build needs threads, and threads in the browser need cross-origin isolation headers that would break the site elsewhere. So Ouk against the computer needs a connection. Ouk has its own online rating; premoves, game review and the evaluation bar are chess only. `npm run check:ouk` checks the rules, and every move the rules page promises, against ffish. Both packages are GPL-3.0.
+
+Not built yet: anti-cheat. Details are in [`ROADMAP.md`](ROADMAP.md).
 
 ## Layout of the code
 

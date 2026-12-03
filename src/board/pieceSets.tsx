@@ -1,5 +1,6 @@
 import type { Color, PieceType } from '../game/types'
 import { PIECES } from './pieces'
+import { OUK_LETTERS, OUK_PIECES, OUK_PROMOTED } from './oukPieces'
 
 /**
  * Piece sets, one per theme. Four share the silhouette drawing and differ only
@@ -191,8 +192,33 @@ export const GLYPH_FONT = 'family=Noto+Sans+Symbols+2&text=%E2%99%9A%E2%99%9B%E2
 
 /* --------------------------------------------------------------- render */
 
+/**
+ * How a set draws Ouk Chatrang pieces: the Ouk silhouettes where the set draws
+ * shapes, and ffish's FEN letters where it draws pixels, glyphs or letters.
+ */
+export const oukDrawing = (set: PieceSetId): Drawing => (DRAWING[set] === 'silhouette' || DRAWING[set] === 'geometric' ? 'silhouette' : 'letter')
+
 /** The inside of one piece's <svg>. The viewBox comes from `viewBoxOf`. */
-export function PieceArt({ set, type, color }: { set: PieceSetId; type: PieceType; color: Color }) {
+export function PieceArt({ set, type, color, ouk = false, promoted = false }: { set: PieceSetId; type: PieceType; color: Color; ouk?: boolean; promoted?: boolean }) {
+  if (ouk) {
+    if (oukDrawing(set) === 'letter') {
+      const ch = OUK_LETTERS[type]
+      return (
+        <text className="piece__glyph" x="22.5" y="34" textAnchor="middle">
+          {color === 'w' ? ch.toUpperCase() : ch}
+          {promoted ? <tspan className="piece__promoted">·</tspan> : null}
+        </text>
+      )
+    }
+    const shape = promoted ? OUK_PROMOTED : OUK_PIECES[type]
+    return (
+      <>
+        <path className="piece__halo" d={shape.body} />
+        <path className="piece__fill" d={shape.body} />
+        {shape.detail ? <path className="piece__detail" d={shape.detail} /> : null}
+      </>
+    )
+  }
   const drawing = DRAWING[set]
   if (drawing === 'pixel') {
     const art = PIXEL[type]
@@ -230,4 +256,4 @@ export function PieceArt({ set, type, color }: { set: PieceSetId; type: PieceTyp
   )
 }
 
-export const viewBoxOf = (set: PieceSetId) => (DRAWING[set] === 'pixel' ? '0 0 16 16' : '0 0 45 45')
+export const viewBoxOf = (set: PieceSetId, ouk = false) => (DRAWING[set] === 'pixel' && !ouk ? '0 0 16 16' : '0 0 45 45')

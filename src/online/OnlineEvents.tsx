@@ -72,6 +72,7 @@ function Incoming() {
               {c.from.rating ? ` (${c.from.rating}${c.from.provisional ? '?' : ''})` : ''} challenges you
             </p>
             <p className="mono mono--sm incoming__what">
+              {c.variant === 'ouk' ? 'Ouk Chatrang — ' : ''}
               {tc ? `${tc.minutes}+${tc.increment}` : c.tc} {c.rated ? 'rated' : 'casual'} — you play {yours}
             </p>
             {errors[c.id] ? <p className="mono mono--sm incoming__err">{errors[c.id]}</p> : null}

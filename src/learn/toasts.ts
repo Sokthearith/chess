@@ -19,9 +19,32 @@ const emit = () => {
 }
 const LIFE: Record<Toast['kind'], number> = { xp: 2200, quest: 4200, goal: 4200, level: 5200, badge: 5200, streak: 4200 }
 
+/**
+ * While a celebration holds the board (DESIGN.md §19), toasts wait and arrive
+ * together just after it, so the moment isn't buried under pop-ups.
+ */
+let heldUntil = 0
+let held: Omit<Toast, 'id' | 'at'>[] = []
+let flushTimer = 0
+export function holdToasts(ms: number) {
+  if (typeof window === 'undefined') return
+  heldUntil = Math.max(heldUntil, Date.now() + ms)
+  window.clearTimeout(flushTimer)
+  flushTimer = window.setTimeout(() => {
+    const queue = held
+    held = []
+    heldUntil = 0
+    for (const t of queue) toast(t)
+  }, heldUntil - Date.now())
+}
+
 export function toast(t: Omit<Toast, 'id' | 'at'>) {
   if (typeof window === 'undefined') return
   const now = Date.now()
+  if (now < heldUntil) {
+    held.push(t)
+    return
+  }
   const last = toasts[toasts.length - 1]
   // XP earned in quick succession reads as one running total.
   if (t.kind === 'xp' && last?.kind === 'xp' && now - last.at < 1500) {

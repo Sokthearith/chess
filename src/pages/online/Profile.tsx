@@ -7,9 +7,8 @@ import { RatingGraph } from '../../components/RatingGraph'
 import { ReportDialog } from '../../components/ReportDialog'
 import { block, follow, profile as fetchProfile } from '../../online/api'
 import { useOnline } from '../../online/connection'
-import { REASON_WORDS, SPEEDS, type Profile as ProfileData } from '../../online/protocol'
+import { REASON_WORDS, SPEEDS, SPEED_NAMES, type Profile as ProfileData } from '../../online/protocol'
 
-const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
 
 function dateOf(ms: number) {
   const d = new Date(ms)
@@ -165,7 +164,7 @@ export function Profile() {
                         {r.rating}
                         {r.provisional ? '?' : ''}
                       </span>
-                      <span className="mono mono--sm">{cap(s)}</span>
+                      <span className="mono mono--sm">{SPEED_NAMES[s]}</span>
                       <span className="mono mono--sm mono--mute">
                         {r.games} {r.games === 1 ? 'game' : 'games'}
                         {r.provisional ? ' — provisional' : ''}
@@ -215,6 +214,7 @@ export function Profile() {
                             </span>
                           </span>
                           <span className="index__meta mono mono--sm mono--mute">
+                            {g.variant === 'ouk' ? 'Ouk — ' : ''}
                             {g.tc} {g.rated ? 'rated' : 'casual'}
                             {g.diff !== null ? ` — ${g.diff >= 0 ? '+' : ''}${g.diff}` : ''}
                           </span>

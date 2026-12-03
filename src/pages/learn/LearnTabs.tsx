@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { LearnHud } from '../../components/LearnHud'
 import { useBadgeWatcher } from '../../learn/badges'
@@ -24,10 +25,20 @@ export function LearnTabs() {
   useBadgeWatcher()
   const due = dueCards(useReview()).length
   const { pathname } = useLocation()
+  // On a phone the strip scrolls sideways: bring the current tab into view so you can see where you are.
+  const row = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const strip = row.current
+    const on = strip?.querySelector<HTMLElement>('[aria-current="page"], .active')
+    if (!strip || !on || strip.scrollWidth <= strip.clientWidth) return
+    const a = on.getBoundingClientRect()
+    const b = strip.getBoundingClientRect()
+    strip.scrollLeft += a.left - b.left - (b.width - a.width) / 2
+  }, [pathname])
   return (
     <nav className="learn-tabs" aria-label="Learn">
       <div className="container learn-tabs__wrap">
-      <div className="learn-tabs__row">
+      <div className="learn-tabs__row" ref={row}>
         {TABS.map((t) => (
           <NavLink
             key={t.to}

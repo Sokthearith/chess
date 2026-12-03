@@ -19,10 +19,13 @@
     "check:online": "node scripts/check-online.ts",
     "check:premove": "node scripts/check-premove.ts",
     "check:rewards": "node scripts/check-rewards.ts",
-    "check:fen": "node scripts/check-fen.ts"
+    "check:fen": "node scripts/check-fen.ts",
+    "check:ouk": "node scripts/check-ouk.ts"
   },
   "dependencies": {
     "chess.js": "^1.4.0",
+    "fairy-stockfish-nnue.wasm": "1.1.12",
+    "ffish-es6": "0.7.10",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.5",

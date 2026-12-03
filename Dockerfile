@@ -9,14 +9,18 @@ RUN npm run build
 FROM node:24-slim
 WORKDIR /app
 ENV NODE_ENV=production PORT=8080 DATA_DIR=/data
-# The server needs only chess.js and ws at runtime (neither has dependencies);
-# everything else is bundled into dist/ by Vite.
+# The server needs only chess.js, ws, ffish-es6 (Ouk Chatrang rules) and
+# fairy-stockfish-nnue.wasm (the Ouk computer) at runtime, none with
+# dependencies; everything else is bundled into dist/ by Vite.
 COPY package.json ./
 COPY --from=build /app/node_modules/chess.js ./node_modules/chess.js
 COPY --from=build /app/node_modules/ws ./node_modules/ws
+COPY --from=build /app/node_modules/ffish-es6 ./node_modules/ffish-es6
+COPY --from=build /app/node_modules/fairy-stockfish-nnue.wasm ./node_modules/fairy-stockfish-nnue.wasm
 COPY --from=build /app/dist ./dist
 COPY server ./server
 COPY src/online/protocol.ts ./src/online/protocol.ts
+COPY src/game/ouk/core.ts ./src/game/ouk/core.ts
 RUN mkdir -p /data && chown node:node /data
 USER node
 VOLUME /data

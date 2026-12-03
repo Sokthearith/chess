@@ -20,6 +20,8 @@ export const TIME_CONTROLS: TimeControl[] = [
 ]
 
 export interface PlayConfig {
+  /** Chess, or Ouk Chatrang (Cambodian chess). */
+  variant: 'chess' | 'ouk'
   opponent: 'computer' | 'friend'
   level: number
   side: Color | 'random'
@@ -29,7 +31,7 @@ export interface PlayConfig {
 
 const CONFIG_KEY = 'oukplay.play.v1'
 /** A first-time visitor starts at level 1, the level made for first games. */
-export const DEFAULT_CONFIG: PlayConfig = { opponent: 'computer', level: 1, side: 'w', time: 'none', showEval: false }
+export const DEFAULT_CONFIG: PlayConfig = { variant: 'chess', opponent: 'computer', level: 1, side: 'w', time: 'none', showEval: false }
 
 /** True once this browser has started a game (and so has settings worth replaying). */
 export function hasSavedConfig(): boolean {

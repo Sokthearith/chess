@@ -1,4 +1,5 @@
-import { useEffect, useRef, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react'
+import { holdToasts } from '../learn/toasts'
 
 export type CelebrationTone = 'win' | 'draw' | 'small'
 
@@ -21,6 +22,8 @@ interface Props {
 export function Celebration({ word, tone, delay = 0, hold = 1500, onDone }: Props) {
   const done = useRef(onDone)
   done.current = onDone
+  // Pop-ups that arrive during the slam wait for it to clear.
+  useLayoutEffect(() => holdToasts(delay + hold), [delay, hold])
   useEffect(() => {
     const t = window.setTimeout(() => done.current?.(), delay + hold)
     return () => window.clearTimeout(t)

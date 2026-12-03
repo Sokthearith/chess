@@ -61,7 +61,7 @@ export function ReviewRetry({ gameKey, fens, moves, graded, side, onClose }: Pro
   const [results, setResults] = useState<Record<number, Outcome>>({})
   const [wrong, setWrong] = useState(0)
   const [shown, setShown] = useState(false)
-  const [found, setFound] = useState<{ move: PgnMove; kind: 'best' | 'excellent'; xp: number } | null>(null)
+  const [found, setFound] = useState<{ move: PgnMove; kind: 'best' | 'excellent'; xp: number; outcome: Outcome } | null>(null)
   const [note, setNote] = useState('')
   const [selected, setSelected] = useState<Square | null>(null)
 
@@ -99,7 +99,7 @@ export function ReviewRetry({ gameKey, fens, moves, graded, side, onClose }: Pro
     const outcome: Outcome = shown ? 'shown' : wrong ? 'later' : 'first'
     const xp = outcome === 'first' ? awardRetry(gameKey, ply) : 0
     play(kind === 'best' ? 'great' : 'best')
-    setFound({ move: m, kind, xp })
+    setFound({ move: m, kind, xp, outcome })
     setResults((r) => ({ ...r, [ply]: outcome }))
     setNote('')
     return true
@@ -177,12 +177,12 @@ export function ReviewRetry({ gameKey, fens, moves, graded, side, onClose }: Pro
               </div>
             ) : (
               <div className="prompt" role="status" aria-live="polite">
-                <p className="prompt__head">{found ? (found.kind === 'best' ? 'Found it' : 'Good enough') : `${sideName} to play — move ${moveNo}`}</p>
+                <p className="prompt__head">{found ? (found.outcome === 'shown' ? 'Played it' : found.kind === 'best' ? 'Found it' : 'Good enough') : `${sideName} to play — move ${moveNo}`}</p>
                 <p>
                   {found
                     ? `${found.move.san} ${found.kind === 'best' ? "is Stockfish's choice" : 'is nearly as good as the best move'}.${found.xp ? ` +${found.xp} XP.` : ''}`
                     : mr && played
-                      ? `In the game you played ${played.san}, ${article(JUDGEMENT_WORD[mr.judgement])}. Find a better move.`
+                      ? `In the game ${sideName} played ${played.san}, ${article(JUDGEMENT_WORD[mr.judgement])}. Find a better move.`
                       : 'Find a better move.'}
                 </p>
                 {note ? <p className="mono mono--sm prompt__note">{note}</p> : null}
