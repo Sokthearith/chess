@@ -619,3 +619,23 @@ ROADMAP.md Phase 5. No new colours: everything is ink, paper and paper-2, and th
 - **Installable app:** `manifest.webmanifest`, with the crosshair mark as icons (ink on cream; the maskable one has the mark at 72%), and shortcuts to Play, Online, Puzzles and Analyse. `public/sw.js` precaches what the build lists: every chunk (the lazy puzzle and opening-book chunks included), the engine and the icons. So the computer, puzzles, lessons and analysis work offline.
   - A new version shows an ink bar above the nav: "New version — Oukplay has been updated. Reload to use it…", with Reload (paper) and Later (outlined).
   - Offline, the lobby says so in its banner and points to the computer, puzzles and lessons.
+
+## 23. Arena tournaments (added 2026-12-03)
+
+ROADMAP.md Phase 6. No new colours. "On fire" is shown with ink, not red, because red stays reserved for the board's signals.
+
+- **Arenas** (`/tournaments`): the online page's head ("Arenas", plus one lead paragraph that explains the scoring in plain words). Three ruled lists, each with a `shelf__head` and its count: Playing now, Coming up, Finished.
+  - A row shows the name (bold), the clock in the display face on the right, and a mono line: "rated — 45 min — 6 players — ends in 12 min", plus "— won by …" once finished.
+  - A live row gets a 4px ink rule on its left. Its button is a solid Join; upcoming rows get a quiet Open (and Cancel, for moderators); finished rows get a quiet Results.
+  - Moderators see a "New arena" form in a 2px ink frame to the right (below on phones). It has a name field and segmented choices for time, length (20–120 minutes) and start (Now, In 5, 15 or 60 minutes, or At… with a date and time), plus a Rated checkbox.
+- **One arena** (`/tournament/:id`):
+  - Head: a mono breadcrumb line ("Arenas — 3 + 0 rated — 60 minutes — by …"), then the name as h1, sized down to fit two lines. On the right, a big countdown in the display face ("Starts in" or "Ends in", ticking every second and corrected to the server's clock), with "6 players — 2 games on" under it. Finished arenas show the date in its place.
+  - "You" panel: paper-2 in a 1px ink frame. It shows your score, big, with "points — #3 of 6", and one status line: waiting (with the waiting dot), in a game, paused, left, or upcoming ("your first game starts by itself"). Then the buttons: Go to your game, Join the arena / Join again, Pause / Carry on, Leave / Leave for good. Guests get "Sign in to play in arenas. Anyone can watch."
+  - Podium (finished only): three frames in 2, 1, 3 order. First is the tallest and filled with ink. Each shows the rank in the display face, the name, and "18 points — 9 games".
+  - Standings: rank (display, muted), the name with a mono line (rating, "on fire", "paused" or "left", and a "playing" link to watch), the score sheet, and the score.
+    - The sheet is one small box per game: 2 and 1 outlined, 4 filled with ink, a loss a pale dash.
+    - A player on fire gets an ink "×2" badge by their score.
+    - Your own row gets paper-2 and a 3px ink rule. Paused and departed players are dimmed.
+    - On phones the sheet drops under the name.
+- **Arena games:** the game page's top-left corner reads "Arena — Friday night blitz — 3 + 0 rated blitz". The result card has no Rematch. It says "Your next arena game starts by itself in a few seconds — stay on this page or the arena's", and offers "Back to the arena" in place of New opponent.
+- **Lobby strip:** under the lobby's head, a strip between two ink rules: "ARENAS —", then live arenas as ink-filled tags ("3 + 0 — on now, 6 in") and the next one or two upcoming as outlined tags, then "All arenas". When nothing is planned, it says "none running right now".

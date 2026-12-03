@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { WebSocket } from 'ws'
+import { Arenas, type ArenaHost } from './arena.ts'
 import { RateLimiter, type Identity } from './auth.ts'
 import { filterChat } from './chat-filter.ts'
 import { allBlocks, allFollows, chatOf, gameById, liveGames, logMod, markedIds, purgeChat, setMute, userById, userByName } from './db.ts'
@@ -72,7 +73,7 @@ export function userInfo(identity: Identity): UserInfo {
 
 const clock = (ms: number) => new Date(ms).toISOString().slice(11, 16) + ' UTC'
 
-export class Hub implements RoomHost {
+export class Hub implements RoomHost, ArenaHost {
   conns = new Set<Conn>()
   rooms = new Map<string, GameRoom>()
   seeks = new Map<string, Seek>()
@@ -93,8 +94,13 @@ export class Hub implements RoomHost {
   guestMutes = new Map<string, number>()
   /** follower id → (followed id → their name). Loaded at boot, kept in step by the API. */
   follows = new Map<string, Map<string, string>>()
+  arenas: Arenas
+  /** Arenas whose standings changed and are waiting to be sent. */
+  arenaDirty = new Set<string>()
+  arenaTimer: NodeJS.Timeout | null = null
 
   constructor() {
+    this.arenas = new Arenas(this)
     for (const b of allBlocks()) this.setBlocked(b.blocker, b.blocked, true)
     for (const id of markedIds()) this.marked.add(id)
     for (const f of allFollows()) this.setFollowing(f.follower, f.followee, f.name, true)
@@ -104,6 +110,7 @@ export class Hub implements RoomHost {
       this.rooms.set(room.id, room)
       this.liveByUser.set(room.white!.id, room.id)
       this.liveByUser.set(room.black!.id, room.id)
+      if (row.tournamentId) this.arenas.adopt(room, row.tournamentId)
     }
     if (this.rooms.size) console.log(`restored ${this.rooms.size} live game(s)`)
     setInterval(() => this.matchmake(), 2000).unref()
@@ -120,6 +127,7 @@ export class Hub implements RoomHost {
       ip,
       watching: new Set(),
       lobby: false,
+      arena: null,
       alive: true,
       rtt: null,
       lagProbe: null,
@@ -374,7 +382,7 @@ export class Hub implements RoomHost {
         if (room) return room.join(conn)
         const row = gameById(msg.id)
         if (row && row.status === 'ended') {
-          conn.send({ t: 'game', game: viewOfRow(row, conn.identity.id) })
+          conn.send({ t: 'game', game: { ...viewOfRow(row, conn.identity.id), arena: this.arenas.infoOf(row.tournamentId) ?? undefined } })
           const lines = chatOf(row.id, 200)
             .filter((c) => !this.chatHidden(c.userId, conn.identity.id))
             .map((c) => ({ from: c.name, side: c.side, text: c.text, at: c.at }))
@@ -399,6 +407,27 @@ export class Hub implements RoomHost {
         return fail(roomFor(msg.id)?.rematch(conn, Boolean(msg.accept)) ?? 'The rematch window has closed.', msg.id)
       case 'claim':
         return fail(roomFor(msg.id)?.claim(conn) ?? null, msg.id)
+      case 'arena.sub': {
+        const id = String(msg.id)
+        if (!ID_RE.test(id)) return
+        const view = this.arenas.view(id, conn.identity.guest ? null : conn.identity.id)
+        if (!view) return fail('That arena does not exist.', id)
+        conn.arena = id
+        return conn.send({ t: 'arena', arena: view })
+      }
+      case 'arena.unsub':
+        if (conn.arena === String(msg.id)) conn.arena = null
+        return
+      case 'arena.join': {
+        const id = String(msg.id)
+        const err = this.arenas.join(conn.identity, id)
+        if (!err) conn.arena = id
+        return fail(err, id)
+      }
+      case 'arena.pause':
+        return fail(this.arenas.pause(conn.identity.id, String(msg.id), Boolean(msg.on)), String(msg.id))
+      case 'arena.leave':
+        return fail(this.arenas.leave(conn.identity.id, String(msg.id)), String(msg.id))
       case 'chat': {
         const room = roomFor(msg.id)
         if (!room) return
@@ -460,6 +489,7 @@ export class Hub implements RoomHost {
    * Rated seeks only meet within a rating window that widens the longer they wait.
    */
   matchmake() {
+    this.arenas.tick()
     const list = [...this.seeks.values()].sort((a, b) => a.info.createdAt - b.info.createdAt)
     const now = Date.now()
     const window = (s: Seek) => Math.min(800, 150 + ((now - s.info.createdAt) / 1000) * 25)
@@ -570,6 +600,7 @@ export class Hub implements RoomHost {
 
   ended(room: GameRoom) {
     for (const p of [room.white, room.black]) if (p && this.liveByUser.get(p.id) === room.id) this.liveByUser.delete(p.id)
+    if (room.arena) this.arenas.ended(room)
     // Fresh ratings for both players' open tabs.
     if (room.rated) for (const p of [room.white!, room.black!]) this.toUser(p.id, { t: 'hello', user: userInfo(identityOf(p)) })
     if (room.result?.reason === 'aborted') {
@@ -586,6 +617,50 @@ export class Hub implements RoomHost {
     this.rooms.set(next.id, next)
     next.start(identityOf(room.black!), identityOf(room.white!), 'w')
     return next
+  }
+
+  /* --------------------------------------------------------------- arenas */
+
+  isPresent(userId: string, tid: string): boolean {
+    for (const c of this.conns) {
+      if (c.identity.id !== userId) continue
+      if (c.arena === tid) return true
+      for (const id of c.watching) if (this.rooms.get(id)?.arena?.id === tid) return true
+    }
+    return false
+  }
+
+  liveGameOf(userId: string): string | null {
+    return this.liveByUser.get(userId) ?? null
+  }
+
+  startArenaGame(arena: { id: string; name: string }, tcId: string, rated: boolean, white: Identity, black: Identity): GameRoom {
+    this.cancelSeek(white.id)
+    this.cancelSeek(black.id)
+    const room = new GameRoom(this.freshId(), timeControl(tcId)!, rated, this)
+    room.arena = arena
+    this.rooms.set(room.id, room)
+    room.start(white, black, 'w')
+    return room
+  }
+
+  /** Standings go out at most twice a second per arena, each person seeing their own line. */
+  arenaChanged(tid: string) {
+    this.arenaDirty.add(tid)
+    if (this.arenaTimer) return
+    this.arenaTimer = setTimeout(() => {
+      this.arenaTimer = null
+      const ids = [...this.arenaDirty]
+      this.arenaDirty.clear()
+      for (const id of ids) {
+        for (const c of this.conns) {
+          if (c.arena !== id) continue
+          const view = this.arenas.view(id, c.identity.guest ? null : c.identity.id)
+          if (view) c.send({ t: 'arena', arena: view })
+          else c.send({ t: 'error', message: 'This arena was cancelled.', id })
+        }
+      }
+    }, 500)
   }
 
   freshId(): string {

@@ -153,6 +153,39 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX follows_followee ON follows(followee_id);
   `,
+  // 6: arena tournaments. A player's row keeps their score, streak and the points of each game.
+  `
+  CREATE TABLE tournaments (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    tc TEXT NOT NULL,
+    rated INTEGER NOT NULL,
+    starts_at INTEGER NOT NULL,
+    ends_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'upcoming' CHECK (status IN ('upcoming', 'live', 'finished')),
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX tournaments_status ON tournaments(status, starts_at);
+  CREATE TABLE tournament_players (
+    tid TEXT NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    rating REAL NOT NULL,
+    score INTEGER NOT NULL DEFAULT 0,
+    games INTEGER NOT NULL DEFAULT 0,
+    streak INTEGER NOT NULL DEFAULT 0,
+    whites INTEGER NOT NULL DEFAULT 0,
+    sheet TEXT NOT NULL DEFAULT '',
+    paused INTEGER NOT NULL DEFAULT 0,
+    left_at INTEGER,
+    joined_at INTEGER NOT NULL,
+    PRIMARY KEY (tid, user_id)
+  );
+  CREATE INDEX tournament_players_user ON tournament_players(user_id);
+  ALTER TABLE games ADD COLUMN tournament_id TEXT;
+  CREATE INDEX games_tournament ON games(tournament_id);
+  `,
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS.length
@@ -451,6 +484,8 @@ export interface GameRow {
   blackDiff: number | null
   startedAt: number
   endedAt: number | null
+  /** The arena this game counts for. */
+  tournamentId?: string | null
 }
 
 function toGame(r: Record<string, unknown>): GameRow {
@@ -478,14 +513,15 @@ function toGame(r: Record<string, unknown>): GameRow {
     blackDiff: num(r.black_diff),
     startedAt: Number(r.started_at),
     endedAt: num(r.ended_at),
+    tournamentId: r.tournament_id ? String(r.tournament_id) : null,
   }
 }
 
 export function insertGame(g: GameRow) {
   db.prepare(
     `INSERT INTO games (id, white_id, white_name, white_guest, white_rating, black_id, black_name, black_guest, black_rating,
-      tc, rated, status, moves, clocks, clock_w, clock_b, started_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      tc, rated, status, moves, clocks, clock_w, clock_b, started_at, tournament_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     g.id,
     g.whiteId,
@@ -504,6 +540,7 @@ export function insertGame(g: GameRow) {
     Math.round(g.clockW),
     Math.round(g.clockB),
     g.startedAt,
+    g.tournamentId ?? null,
   )
 }
 
@@ -735,4 +772,127 @@ export function recordOf(userId: string): { win: number; loss: number; draw: num
     )
     .get(userId) as { win: number | null; loss: number | null; draw: number | null }
   return { win: r.win ?? 0, loss: r.loss ?? 0, draw: r.draw ?? 0 }
+}
+
+/* ------------------------------------------------------------- tournaments */
+
+export interface TournamentRow {
+  id: string
+  name: string
+  tc: string
+  rated: boolean
+  startsAt: number
+  endsAt: number
+  status: 'upcoming' | 'live' | 'finished'
+  createdBy: string
+  createdAt: number
+}
+
+export interface EntrantRow {
+  userId: string
+  name: string
+  rating: number
+  score: number
+  games: number
+  streak: number
+  whites: number
+  /** Points per game, oldest first. */
+  sheet: number[]
+  paused: boolean
+  leftAt: number | null
+  joinedAt: number
+}
+
+function toTournament(r: Record<string, unknown>): TournamentRow {
+  return {
+    id: String(r.id),
+    name: String(r.name),
+    tc: String(r.tc),
+    rated: Boolean(r.rated),
+    startsAt: Number(r.starts_at),
+    endsAt: Number(r.ends_at),
+    status: r.status === 'live' ? 'live' : r.status === 'finished' ? 'finished' : 'upcoming',
+    createdBy: String(r.created_by),
+    createdAt: Number(r.created_at),
+  }
+}
+
+function toEntrant(r: Record<string, unknown>): EntrantRow {
+  return {
+    userId: String(r.user_id),
+    name: String(r.name),
+    rating: Number(r.rating),
+    score: Number(r.score),
+    games: Number(r.games),
+    streak: Number(r.streak),
+    whites: Number(r.whites),
+    sheet: r.sheet ? String(r.sheet).split(' ').map(Number) : [],
+    paused: Boolean(r.paused),
+    leftAt: r.left_at === null || r.left_at === undefined ? null : Number(r.left_at),
+    joinedAt: Number(r.joined_at),
+  }
+}
+
+export function insertTournament(t: TournamentRow) {
+  db.prepare('INSERT INTO tournaments (id, name, tc, rated, starts_at, ends_at, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+    t.id,
+    t.name,
+    t.tc,
+    t.rated ? 1 : 0,
+    t.startsAt,
+    t.endsAt,
+    t.status,
+    t.createdBy,
+    t.createdAt,
+  )
+}
+
+export function tournamentById(id: string): TournamentRow | null {
+  const r = db.prepare('SELECT * FROM tournaments WHERE id = ?').get(id) as Record<string, unknown> | undefined
+  return r ? toTournament(r) : null
+}
+
+/** Upcoming and live arenas, and the latest finished ones. */
+export function activeTournaments(): TournamentRow[] {
+  return (db.prepare(`SELECT * FROM tournaments WHERE status != 'finished' ORDER BY starts_at`).all() as Record<string, unknown>[]).map(toTournament)
+}
+
+export function finishedTournaments(limit: number): TournamentRow[] {
+  return (db.prepare(`SELECT * FROM tournaments WHERE status = 'finished' ORDER BY ends_at DESC LIMIT ?`).all(limit) as Record<string, unknown>[]).map(toTournament)
+}
+
+export function setTournamentStatus(id: string, status: TournamentRow['status']) {
+  db.prepare('UPDATE tournaments SET status = ? WHERE id = ?').run(status, id)
+}
+
+export function deleteTournament(id: string) {
+  db.prepare('DELETE FROM tournaments WHERE id = ?').run(id)
+}
+
+export function entrantsOf(tid: string): EntrantRow[] {
+  return (db.prepare('SELECT * FROM tournament_players WHERE tid = ?').all(tid) as Record<string, unknown>[]).map(toEntrant)
+}
+
+export function countEntrants(tid: string): number {
+  return (db.prepare('SELECT COUNT(*) AS n FROM tournament_players WHERE tid = ?').get(tid) as { n: number }).n
+}
+
+/** The top names of a finished arena, best first. */
+export function podiumOf(tid: string): string[] {
+  return (
+    db.prepare('SELECT name FROM tournament_players WHERE tid = ? AND games > 0 ORDER BY score DESC, games ASC, rating DESC LIMIT 3').all(tid) as { name: string }[]
+  ).map((r) => r.name)
+}
+
+export function saveEntrant(tid: string, e: EntrantRow) {
+  db.prepare(
+    `INSERT INTO tournament_players (tid, user_id, name, rating, score, games, streak, whites, sheet, paused, left_at, joined_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(tid, user_id) DO UPDATE SET score = excluded.score, games = excluded.games, streak = excluded.streak,
+       whites = excluded.whites, sheet = excluded.sheet, paused = excluded.paused, left_at = excluded.left_at`,
+  ).run(tid, e.userId, e.name, e.rating, e.score, e.games, e.streak, e.whites, e.sheet.join(' '), e.paused ? 1 : 0, e.leftAt, e.joinedAt)
+}
+
+export function removeEntrant(tid: string, userId: string) {
+  db.prepare('DELETE FROM tournament_players WHERE tid = ? AND user_id = ?').run(tid, userId)
 }

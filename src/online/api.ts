@@ -1,5 +1,5 @@
 import { reconnect, setOnlineUser } from './connection'
-import type { Leaderboard, ModActionId, ModReport, ModUserView, Profile, ReportReason, Speed, UserInfo, WithRecoveryCode } from './protocol'
+import type { ArenaList, Leaderboard, ModActionId, ModReport, ModUserView, Profile, ReportReason, Speed, UserInfo, WithRecoveryCode } from './protocol'
 
 /** The account and profile endpoints. Every call is same-origin with the session cookie. */
 
@@ -95,4 +95,17 @@ export function follow(name: string, on: boolean): Promise<{ following: boolean;
 
 export function leaderboard(speed: Speed): Promise<Leaderboard> {
   return call<Leaderboard>(`/api/leaderboard?speed=${speed}`)
+}
+
+export function tournaments(): Promise<ArenaList> {
+  return call<ArenaList>('/api/tournaments')
+}
+
+/** Moderators: a new arena. `startsAt` in ms (a time already past means now). */
+export function createTournament(t: { name: string; tc: string; rated: boolean; startsAt: number; minutes: number }): Promise<{ id: string }> {
+  return call<{ id: string }>('/api/tournaments', t)
+}
+
+export function cancelTournament(id: string): Promise<void> {
+  return call(`/api/tournaments/${id}/cancel`, {})
 }

@@ -1,6 +1,6 @@
 # Oukplay roadmap: what to add next, and how to store it
 
-**Status (2026-12-03):** Phases 0–2 are done: migrations, per-move clocks, rating history, saved chat, nightly backups, premoves, lag compensation, ping, `%clk` in PGNs, recovery codes, password changes and the account page. On 2026-12-03 the user picked eight more features, built in the order below (safety first): Phases 3–7. Phases 3, 4 and 5 are done (DESIGN.md §20–22); Phase 6 is next, and each phase is agreed before it is built.
+**Status (2026-12-03):** Phases 0–2 are done: migrations, per-move clocks, rating history, saved chat, nightly backups, premoves, lag compensation, ping, `%clk` in PGNs, recovery codes, password changes and the account page. On 2026-12-03 the user picked eight more features, built in the order below (safety first): Phases 3–7. Phases 3–6 are done (DESIGN.md §20–23); Phase 7 (Ouk Chatrang) is next, and each phase is agreed before it is built.
 
 ## Context
 Online play works: pairing, friend links, lobby, watching, chat, accounts, Glicko ratings. It runs as one Node server with one SQLite file (`server/db.ts`). Before real players arrive, these are missing:
@@ -174,9 +174,16 @@ The plan has 6 phases, in order. Phase 0 and Phase 1 are the first job; later ph
 - **Opening explorer**: a Book panel in analysis listing the legal moves that stay in book (from `openings.json`), with ECO and name. No popularity numbers: there is no games database.
 - **PWA**: manifest, icons, a hand-written service worker (precache list written at build), "New version — Reload" toast; the computer game, puzzles and lessons work offline. `/api` and `/ws` are never cached.
 
-## Phase 6: Arena tournaments
+## Phase 6: Arena tournaments ✅ done (2026-12-03)
 
 Simplified lichess arena, accounts only, created by mods/admins. Win 2, draw 1, loss 0; after two wins in a row, wins score 4 until the streak breaks. `tournaments`, `tournament_players`, `games.tournament_id`. `server/arena.ts` pairs free players by score on the matchmaking tick; state lives in the database so an arena survives a restart. Pages `/tournaments` and `/tournament/:id` with live standings.
+
+As built:
+- **Pairing** runs on the 2 s matchmaking tick. A player can be paired when they are joined, not paused, have rested 4 s since their last game, are online, and are on the arena page or watching one of its games. Players are sorted by rank and paired greedily, and the last opponent is skipped unless only those two have been waiting for 20 s. White goes to whoever has had fewer whites.
+- **Results:** an abort pauses the player who didn't move. Games that are still running at the end still count. Arena games have no rematch.
+- **Moderators** create arenas: name, one of the lobby's time controls, 20–120 minutes, a start up to 30 days ahead, and rated or casual. Only an arena that hasn't started can be cancelled.
+- **Restarts:** `tournament_players` keeps the score, sheet, streak and whites, so an arena carries on after a restart and finishes on time.
+- **Checks:** `check:online` runs a 3-player arena: pairing, no immediate rematch, 2 → 4 streak scoring, pause, a restart and the podium.
 
 ## Phase 7: Ouk Chatrang
 

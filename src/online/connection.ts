@@ -41,6 +41,8 @@ let retry = 0
 let retryTimer: number | null = null
 let pingTimer: number | null = null
 let lobbySubs = 0
+/** The arena whose standings an open page follows. */
+let arenaSub: string | null = null
 /** Bumped by every open(), so an older attempt still waiting on /api/me gives way. */
 let gen = 0
 const watched = new Map<string, number>()
@@ -93,6 +95,7 @@ async function open() {
     retry = 0
     set({ status: 'open' })
     if (lobbySubs > 0) sock.send(JSON.stringify({ t: 'lobby.sub' }))
+    if (arenaSub) sock.send(JSON.stringify({ t: 'arena.sub', id: arenaSub }))
     for (const id of watched.keys()) sock.send(JSON.stringify({ t: 'watch', id }))
     while (outbox.length) sock.send(JSON.stringify(outbox.shift()))
     if (pingTimer) clearInterval(pingTimer)
@@ -199,7 +202,7 @@ export function reconnect() {
 
 export function send(m: ClientMessage) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m))
-  else if (m.t !== 'ping' && m.t !== 'watch' && m.t !== 'lobby.sub') {
+  else if (m.t !== 'ping' && m.t !== 'watch' && m.t !== 'lobby.sub' && m.t !== 'arena.sub') {
     outbox.push(m)
     connect()
   }
@@ -216,6 +219,17 @@ export function subscribeLobby(): () => void {
   return () => {
     lobbySubs--
     if (lobbySubs === 0) send({ t: 'lobby.unsub' })
+  }
+}
+
+/** Follow one arena's standings (they arrive as `arena` messages); replayed after a reconnect. */
+export function subscribeArena(id: string): () => void {
+  connect()
+  arenaSub = id
+  send({ t: 'arena.sub', id })
+  return () => {
+    if (arenaSub === id) arenaSub = null
+    send({ t: 'arena.unsub', id })
   }
 }
 

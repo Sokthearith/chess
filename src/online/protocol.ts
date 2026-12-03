@@ -169,6 +169,8 @@ export interface GameView {
   spectators: number
   /** Your side, if you are playing in this game. */
   you: Side | null
+  /** An arena game: the tournament it counts for. */
+  arena?: { id: string; name: string }
 }
 
 /** A challenge sent straight to you. `color` is the side the challenger asked for. */
@@ -221,6 +223,14 @@ export type ClientMessage =
   | { t: 'rematch'; id: string; accept: boolean }
   | { t: 'claim'; id: string }
   | { t: 'chat'; id: string; text: string }
+  /** Follow one arena's standings live (any status). */
+  | { t: 'arena.sub'; id: string }
+  | { t: 'arena.unsub'; id: string }
+  | { t: 'arena.join'; id: string }
+  /** Pause (no new pairings) or carry on. */
+  | { t: 'arena.pause'; id: string; on: boolean }
+  /** Before the start: leave the list. Once it runs: stop for good (the score stays). */
+  | { t: 'arena.leave'; id: string }
 
 export type ServerMessage =
   | { t: 'pong' }
@@ -240,6 +250,7 @@ export type ServerMessage =
   | { t: 'chat.history'; id: string; lines: ChatLine[] }
   | { t: 'chat'; id: string; line: ChatLine }
   | { t: 'error'; message: string; id?: string }
+  | { t: 'arena'; arena: ArenaView }
 
 export const REASON_WORDS: Record<EndReason, string> = {
   checkmate: 'checkmate',
@@ -385,4 +396,66 @@ export interface ModUserView {
   /** Saved chat of every reported game, by game id (kept while a report is open). */
   chats: Record<string, ModChatLine[]>
   log: { mod: string; action: string; note: string; at: number }[]
+}
+
+/* ------------------------------------------------------------------ arenas */
+
+/** Arena scoring: a win is 2, a draw 1, a loss 0; after two wins in a row a win is 4 until the streak breaks. */
+export const ARENA_WIN = 2
+export const ARENA_DRAW = 1
+export const ARENA_FIRE_WIN = 4
+/** Wins in a row before wins count double. */
+export const ARENA_FIRE_AFTER = 2
+export const ARENA_NAME_MAX = 40
+/** Lengths a moderator can pick, in minutes. */
+export const ARENA_LENGTHS = [20, 30, 45, 60, 90, 120]
+export const ARENA_STANDINGS_SHOWN = 100
+
+export type ArenaStatus = 'upcoming' | 'live' | 'finished'
+
+export interface ArenaInfo {
+  id: string
+  name: string
+  tc: string
+  rated: boolean
+  startsAt: number
+  endsAt: number
+  status: ArenaStatus
+  players: number
+  createdBy: string
+  /** Finished arenas: the top three. */
+  podium?: string[]
+}
+
+export interface ArenaStanding {
+  rank: number
+  name: string
+  /** Rating in the arena's speed when they joined. */
+  rating: number
+  score: number
+  games: number
+  /** Two or more wins in a row: the next win counts double. */
+  fire: boolean
+  /** Points per game, oldest first (0, 1, 2 or 4); the last 24. */
+  sheet: number[]
+  paused: boolean
+  /** Left for good: still ranked, never paired. */
+  left: boolean
+  /** Their live arena game, if any. */
+  playing: string | null
+}
+
+export interface ArenaView extends ArenaInfo {
+  standings: ArenaStanding[]
+  /** Server time when sent, so countdowns match the server's clock. */
+  now: number
+  /** Games still being played in this arena. */
+  live: number
+  you: { joined: boolean; paused: boolean; left: boolean; rank: number | null; score: number; playing: string | null; waiting: boolean } | null
+}
+
+export interface ArenaList {
+  live: ArenaInfo[]
+  upcoming: ArenaInfo[]
+  finished: ArenaInfo[]
 }

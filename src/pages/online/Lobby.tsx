@@ -6,6 +6,7 @@ import { clearError, onMessage, send, subscribeLobby, useOnline } from '../../on
 import { ONLINE_TIME_CONTROLS, timeControl, type ColorChoice } from '../../online/protocol'
 import { useOffline } from '../../pwa'
 import { FollowingPanel } from './FollowingPanel'
+import { ArenaStrip } from './Tournaments'
 import { playerLabel } from './OnlineGame'
 
 const PREF_KEY = 'oukplay.online.v1'
@@ -148,6 +149,8 @@ export function Lobby() {
             </p>
           ) : null}
         </section>
+
+        <ArenaStrip />
 
         <section className="online__grid">
           <div className="quick" aria-labelledby="quick-head">

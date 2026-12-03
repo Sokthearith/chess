@@ -443,7 +443,7 @@ function Playing({ game, view }: { game: Game; view: GameView }) {
           : `${NAMES[result.winner]} wins`
   const myDiff = you ? result?.ratingDiff?.[you] : undefined
   const rematchControl = () => {
-    if (!you || !ended || result?.reason === 'aborted') return null
+    if (!you || !ended || result?.reason === 'aborted' || view.arena) return null
     if (view.rematchOffer === you)
       return (
         <button type="button" className="btn btn--quiet" onClick={() => game.rematch(false)}>
@@ -465,7 +465,11 @@ function Playing({ game, view }: { game: Game; view: GameView }) {
 
   return (
     <div className="play__frame">
-      <Corner pos="tl" label="Online" value={tcWords(view.tc, view.rated)} cross />
+      {view.arena ? (
+        <Corner pos="tl" label="Arena" value={`${view.arena.name} — ${tcWords(view.tc, view.rated)}`} cross />
+      ) : (
+        <Corner pos="tl" label="Online" value={tcWords(view.tc, view.rated)} cross />
+      )}
       <Corner pos="tr" label="Watching" value={String(view.spectators)} cross />
       <Corner pos="bl" label="Status" value={status} live />
       <Corner pos="br" label="Server" value={conn === 'open' ? 'connected' : 'reconnecting…'} mute={conn === 'open'} />
@@ -505,9 +509,14 @@ function Playing({ game, view }: { game: Game; view: GameView }) {
                   {myDiff !== undefined ? ` — rating ${myDiff >= 0 ? `+${myDiff}` : myDiff}` : ''}
                 </p>
                 {pay ? <p className="mono mono--sm result__xp">{pay.note}</p> : null}
+                {view.arena && you ? <p className="mono mono--sm result__arena waiting-dot">Your next arena game starts by itself in a few seconds — stay on this page or the arena’s</p> : null}
                 <div className="result__actions">
                   {rematchControl()}
-                  {you ? (
+                  {view.arena ? (
+                    <Link className="btn" to={`/tournament/${view.arena.id}`}>
+                      Back to the arena
+                    </Link>
+                  ) : you ? (
                     <button type="button" className={`btn${rematchControl() ? ' btn--quiet' : ''}`} ref={rematchControl() ? undefined : resultBtn} onClick={newOpponent}>
                       New opponent
                     </button>

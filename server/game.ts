@@ -24,6 +24,8 @@ export interface Conn {
   ip: string
   watching: Set<string>
   lobby: boolean
+  /** The arena whose standings this tab follows, if any. */
+  arena: string | null
   alive: boolean
   /** Smoothed round trip to this tab (ms), from lag probes during games. */
   rtt: number | null
@@ -106,6 +108,8 @@ export class GameRoom {
   target: Identity | null = null
   /** The target said no; the room is ended. */
   declined = false
+  /** An arena game: the tournament it counts for. */
+  arena: { id: string; name: string } | null = null
   white: PlayerInfo | null = null
   black: PlayerInfo | null = null
   chess = new Chess()
@@ -207,6 +211,7 @@ export class GameRoom {
       blackDiff: null,
       startedAt: this.createdAt,
       endedAt: null,
+      tournamentId: this.arena?.id ?? null,
     })
     this.schedule()
     this.host.started(this)
@@ -432,6 +437,7 @@ export class GameRoom {
   rematch(conn: Conn, accept: boolean): string | null {
     const side = this.sideOf(conn.identity.id)
     if (this.status !== 'ended' || !side || this.result?.reason === 'aborted') return 'No rematch here.'
+    if (this.arena) return 'Arena games have no rematch: the arena pairs you again.'
     if (this.rematchId) return null
     if (!accept) {
       if (this.rematchOffer) {
@@ -557,6 +563,7 @@ export class GameRoom {
       claimInMs,
       spectators: this.spectatorCount(),
       you,
+      arena: this.arena ?? undefined,
     }
   }
 

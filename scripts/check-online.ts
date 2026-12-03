@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import WebSocket from 'ws'
-import type { ClientMessage, FollowEntry, GameView, IncomingChallenge, Leaderboard, Profile, ServerMessage, UserInfo } from '../src/online/protocol.ts'
+import type { ArenaList, ArenaView, ClientMessage, FollowEntry, GameView, IncomingChallenge, Leaderboard, Profile, ServerMessage, UserInfo } from '../src/online/protocol.ts'
 
 const PORT = 20000 + Math.floor(Math.random() * 20000)
 const BASE = `http://127.0.0.1:${PORT}`
@@ -175,7 +175,7 @@ async function main() {
   await stopServer()
   const migrated = new DatabaseSync(join(oldDir, 'oukplay.db'), { readOnly: true })
   const version = migrated.prepare(`SELECT value FROM meta WHERE key = 'schema_version'`).get() as { value: string } | undefined
-  check(Number(version?.value) >= 5, `the schema version is recorded (${version?.value})`)
+  check(Number(version?.value) >= 6, `the schema version is recorded (${version?.value})`)
   migrated.close()
   const backups = existsSync(join(oldDir, 'backups')) ? readdirSync(join(oldDir, 'backups')) : []
   check(backups.some((f) => f.startsWith('pre-v2-')), 'a backup is taken before migrating')
@@ -380,6 +380,7 @@ async function main() {
 
   await moderation()
   await social()
+  await arenas()
 
   await stopServer()
 }
@@ -617,6 +618,119 @@ async function social() {
   check(!!(await ivy.next((m) => m.t === 'challenge.gone' && m.id === withdrawn.id)), 'a challenge is withdrawn when its sender leaves')
 
   for (const c of [ivy, kim, guest]) c.close()
+}
+
+/** Arena tournaments: create, join, pair near score, streak scoring, restart, finish. */
+async function arenas() {
+  console.log('arena tournaments')
+  const boss = new Client()
+  await boss.http('/api/login', { method: 'POST', body: { username: 'boss_test', password: 'long enough pw' } })
+  await boss.connect()
+  const ann = await account('ann_arena')
+  const bob = await account('bob_arena')
+  const cat = await account('cat_arena')
+  const guest = new Client()
+  await guest.connect()
+
+  const make = (c: Client, body: Record<string, unknown>) => c.http('/api/tournaments', { method: 'POST', body })
+  check((await make(ann, { name: 'Mine', tc: '1+0', minutes: 20, startsAt: Date.now() })).status === 403, 'only moderators create arenas')
+  check((await make(boss, { name: 'x', tc: '1+0', minutes: 20, startsAt: Date.now() })).status === 400, 'an arena needs a real name')
+  check((await make(boss, { name: 'Odd', tc: '1+0', minutes: 7, startsAt: Date.now() })).status === 400, 'only the offered lengths')
+  const later = await make(boss, { name: 'Sunday arena', tc: '3+0', minutes: 60, startsAt: Date.now() + 3600_000 })
+  const made = await make(boss, { name: 'Test arena', tc: '1+0', minutes: 20, rated: true, startsAt: Date.now() + 2500 })
+  check(made.status === 201 && typeof made.body.id === 'string', 'a moderator creates an arena')
+  const id = String(made.body.id)
+  const list = (await ann.http('/api/tournaments')).body as unknown as ArenaList
+  check(list.upcoming.some((a) => a.id === id && a.name === 'Test arena'), 'it is listed as upcoming')
+
+  const view = async (c: Client, pred: (a: ArenaView) => boolean = () => true, ms = 9000) =>
+    (await c.next<{ t: 'arena'; arena: ArenaView }>((m) => m.t === 'arena' && m.arena.id === id && pred(m.arena), ms)).arena
+  guest.send({ t: 'arena.join', id })
+  check(/sign in/i.test((await guest.next<{ t: 'error'; message: string }>((m) => m.t === 'error')).message), 'guests cannot join')
+  for (const c of [ann, bob, cat]) c.send({ t: 'arena.join', id })
+  const joined = await view(cat, (a) => a.players === 3)
+  check(joined.status === 'upcoming' && joined.you?.joined === true, 'players join before the start')
+  await view(ann, (a) => a.status === 'live')
+  check(true, 'the arena starts on time')
+
+  // Three present players: two are paired, the third waits.
+  const starts = async () => {
+    const got: { c: Client; id: string }[] = []
+    for (const c of [ann, bob, cat]) {
+      const m = await c.next<{ t: 'start'; id: string }>((m) => m.t === 'start', 9000).catch(() => null)
+      if (m) got.push({ c, id: m.id })
+      if (got.length === 2) break
+    }
+    return got
+  }
+  /** Play the game so that `winner` wins at once (Scholar's mate as White, Fool's mate as Black). */
+  const win = async (gid: string, a: Client, b: Client, winner: Client) => {
+    a.send({ t: 'watch', id: gid })
+    b.send({ t: 'watch', id: gid })
+    const g = await a.game(gid, (v) => v.connected.w && v.connected.b)
+    const white = g.you === 'w' ? a : b
+    const black = white === a ? b : a
+    await play(gid, white, black, winner === white ? ['e2e4', 'e7e5', 'f1c4', 'b8c6', 'd1h5', 'g8f6', 'h5f7'] : ['f2f3', 'e7e5', 'g2g4', 'd8h4'])
+    // play() takes the last mover's copy of the final state, and the winner moves last: read the loser's.
+    return (winner === white ? black : white).game(gid, (v) => v.status === 'ended')
+  }
+
+  const g1 = await starts()
+  check(g1.length === 2 && g1[0].id === g1[1].id, 'two free players are paired')
+  const [p, q] = [g1[0].c, g1[1].c]
+  const third = [ann, bob, cat].find((c) => c !== p && c !== q)!
+  const ended1 = await win(g1[0].id, p, q, p)
+  check(ended1.arena?.name === 'Test arena', 'the game knows its arena')
+  check(ended1.result?.reason === 'checkmate', 'the first arena game is played')
+  p.send({ t: 'rematch', id: g1[0].id, accept: true })
+  check(/arena/i.test((await p.next<{ t: 'error'; message: string }>((m) => m.t === 'error')).message), 'arena games have no rematch')
+  const after1 = await view(third, (a) => a.standings.some((s) => s.score === 2))
+  check(after1.standings[0].score === 2 && after1.standings[0].sheet.join() === '2', 'a win scores 2')
+
+  // Next round: the winner meets the player who has not played, not the same opponent again.
+  const g2 = await starts()
+  check(g2.length === 2 && g2.some((x) => x.c === p) && g2.some((x) => x.c === third), 'the winner is paired with someone new')
+  await win(g2[0].id, p, third, p)
+  const after2 = await view(q, (a) => a.standings[0].games === 2)
+  check(after2.standings[0].score === 4 && after2.standings[0].fire, 'two wins in a row: on fire')
+
+  const g3 = await starts()
+  check(g3.length === 2 && g3.some((x) => x.c === p), 'pairing goes on')
+  const other = g3.find((x) => x.c !== p)!.c
+  await win(g3[0].id, p, other, p)
+  const after3 = await view(q, (a) => a.standings[0].games === 3)
+  check(after3.standings[0].score === 8 && after3.standings[0].sheet.join() === '2,2,4', 'a win on fire scores 4')
+
+  // Pause: no new pairings for a paused player.
+  for (const c of [ann, bob, cat]) c.send({ t: 'arena.pause', id, on: true })
+  const paused = await view(p, (a) => a.standings.every((s) => s.paused))
+  check(!!paused.you?.paused, 'players can pause')
+  check(await silent(p, (m) => m.t === 'start', 7000), 'paused players are not paired')
+
+  // Restart: the arena and its scores survive; then it finishes on time with a podium.
+  const winnerName = after3.standings[0].name
+  for (const c of [boss, ann, bob, cat, guest]) c.close()
+  await stopServer()
+  const db = new DatabaseSync(join(dataDir, 'oukplay.db'))
+  db.prepare('UPDATE tournaments SET ends_at = ? WHERE id = ?').run(Date.now() + 1500, id)
+  db.close()
+  await startServer()
+  const look = new Client()
+  await look.connect()
+  look.send({ t: 'arena.sub', id })
+  const back = await view(look)
+  check(back.status === 'live' && back.standings[0].name === winnerName && back.standings[0].score === 8, 'standings survive a restart')
+  await view(look, (a) => a.status === 'finished')
+  const done = (await look.http('/api/tournaments')).body as unknown as ArenaList
+  const fin = done.finished.find((a) => a.id === id)
+  check(fin?.podium?.[0] === winnerName, 'a finished arena lists its podium')
+
+  // Only an arena that has not started can be cancelled.
+  const boss2 = new Client()
+  await boss2.http('/api/login', { method: 'POST', body: { username: 'boss_test', password: 'long enough pw' } })
+  check((await boss2.http(`/api/tournaments/${id}/cancel`, { method: 'POST' })).status === 400, 'a started arena cannot be cancelled')
+  check((await boss2.http(`/api/tournaments/${String(later.body.id)}/cancel`, { method: 'POST' })).status === 200, 'an upcoming arena can be cancelled')
+  look.close()
 }
 
 main()

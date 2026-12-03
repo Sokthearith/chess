@@ -69,6 +69,9 @@ import {
   LEADERBOARD_MAX_RD,
   LEADERBOARD_SIZE,
   REPORT_NOTE_MAX,
+  ARENA_LENGTHS,
+  ARENA_NAME_MAX,
+  ONLINE_TIME_CONTROLS,
   SPEEDS,
   REPORT_REASONS,
   REPORTS_PER_DAY,
@@ -420,6 +423,33 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
       you,
     }
     return json(res, 200, out)
+  }
+
+  // Arena tournaments: anyone can list them; moderators create and cancel them.
+  if (path === '/api/tournaments' && method === 'GET') return json(res, 200, hub.arenas.list())
+  if (path === '/api/tournaments' && method === 'POST') {
+    const me = accountOf(req)
+    if (!isMod(me)) return json(res, 403, { error: 'Moderators only.' })
+    const b = await body(req)
+    const name = cleanText(b?.name, ARENA_NAME_MAX)
+    if (name.length < 3) return json(res, 400, { error: 'Give the arena a name of at least 3 letters.' })
+    const tc = ONLINE_TIME_CONTROLS.find((t) => t.id === b?.tc)
+    if (!tc) return json(res, 400, { error: 'Pick a time control.' })
+    const minutes = Number(b?.minutes)
+    if (!ARENA_LENGTHS.includes(minutes)) return json(res, 400, { error: 'Pick a length.' })
+    const now = Date.now()
+    const asked = Number(b?.startsAt)
+    if (!Number.isFinite(asked) || asked > now + 30 * 24 * 3600_000) return json(res, 400, { error: 'Start it within the next 30 days.' })
+    // A start time a moment in the past means "now".
+    const startsAt = Math.max(now, Math.round(asked))
+    const id = hub.arenas.create(me!.id, name, tc.id, b?.rated !== false, startsAt, minutes)
+    return json(res, 201, { id })
+  }
+  const cancelArena = /^\/api\/tournaments\/([A-Za-z0-9]{1,16})\/cancel$/.exec(path)
+  if (cancelArena && method === 'POST') {
+    if (!isMod(accountOf(req))) return json(res, 403, { error: 'Moderators only.' })
+    const problem = hub.arenas.cancel(cancelArena[1])
+    return problem ? json(res, 400, { error: problem }) : json(res, 200, { ok: true })
   }
 
   // Block or unblock a player: no pairing, no challenges, no chat between you.

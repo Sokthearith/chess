@@ -24,6 +24,8 @@ import { Profile } from './pages/online/Profile'
 import { Account } from './pages/online/Account'
 import { Mod } from './pages/online/Mod'
 import { Leaderboard } from './pages/online/Leaderboard'
+import { Tournaments } from './pages/online/Tournaments'
+import { Tournament } from './pages/online/Tournament'
 import { Editor } from './pages/Editor'
 import { UpdatePrompt } from './components/UpdatePrompt'
 import { OnlineEvents } from './online/OnlineEvents'
@@ -46,6 +48,8 @@ function TitleAndScroll() {
                 ? 'Moderation'
               : pathname === '/leaderboard'
                 ? 'Leaderboard'
+              : pathname === '/tournaments' || pathname.startsWith('/tournament/')
+                ? 'Arenas'
               : pathname === '/editor'
                 ? 'Board editor'
               : pathname.startsWith('/u/')
@@ -107,6 +111,8 @@ export default function App() {
         <Route path="/account" element={<Account />} />
         <Route path="/mod" element={<Mod />} />
         <Route path="/leaderboard" element={<Leaderboard />} />
+        <Route path="/tournaments" element={<Tournaments />} />
+        <Route path="/tournament/:id" element={<Tournament />} />
         <Route path="/games" element={<Games />} />
         <Route path="/games/:username" element={<Games />} />
         <Route path="/analysis" element={<Analysis />} />
