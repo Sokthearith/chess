@@ -1286,3 +1286,56 @@ button.chip:not(.chip--on) { color: inherit; }
 .incoming__decline { background: transparent; color: var(--color-paper); border-color: var(--color-paper); }
 .incoming__decline:hover { background: color-mix(in srgb, var(--color-paper) 15%, transparent); }
 @media (prefers-reduced-motion: no-preference) { .incoming__card { animation: toast-in 320ms var(--ease-out) both; } }
+
+/* ---------- board editor, set-up positions, opening explorer (added 2026-12-03, DESIGN.md §22) ---------- */
+.editor__palette { display: grid; gap: var(--space-xs); }
+.editor__row { display: flex; flex-wrap: wrap; gap: var(--space-2xs); }
+.editor__tool { appearance: none; position: relative; width: 52px; height: 52px; padding: 0; border: 1px solid var(--color-ink); border-radius: var(--radius-control); background: var(--color-paper); cursor: pointer; }
+.editor__tool:hover { background: var(--color-paper-2); }
+/* The chosen piece: a heavy ink frame on a tinted square, so both colours of piece stay readable. */
+.editor__tool--on, .editor__tool--on:hover { background: var(--color-paper-2); box-shadow: inset 0 0 0 3px var(--color-ink); }
+.editor__erase.editor__tool--on { background: var(--color-ink); color: var(--color-paper); box-shadow: none; }
+.editor__tool:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+.editor__checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-md); }
+.check--off { color: var(--color-muted); cursor: not-allowed; }
+.editor__ep { display: flex; align-items: center; gap: var(--space-xs); }
+.input--inline { width: auto; min-height: 40px; padding-block: 0; }
+.editor__fen { display: grid; gap: var(--space-2xs); }
+.editor__fen .input { font-size: var(--text-sm); }
+.editor__status { padding: var(--space-xs) var(--space-sm); border-left: 3px solid var(--color-ink); background: var(--color-paper-2); }
+.editor__status--bad { font-weight: 700; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.editor__go { display: grid; gap: var(--space-xs); }
+.editor__go .btn--quiet { min-height: 48px; width: 100%; }
+@media (min-width: 64rem) { .editor .play__side.setup { gap: var(--space-md); } }
+
+.fen-form { max-width: 48rem; margin-top: var(--space-xl); }
+.fen-form__row { display: flex; gap: var(--space-xs); align-items: stretch; }
+.fen-form__row .input { flex: 1; min-width: 0; }
+.setup__fen { padding: var(--space-xs) var(--space-sm); border: 1px dashed var(--color-ink); }
+
+.moves__ply--gap { color: var(--color-muted); cursor: default; }
+
+/* The opening explorer: a ruled list of book moves under the engine lines. */
+.book { display: grid; gap: var(--space-2xs); }
+.book__head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-sm); border-bottom: 1px solid var(--color-ink); padding-bottom: var(--space-3xs); }
+.book__head h2 { font-size: var(--text-sm); text-transform: uppercase; letter-spacing: 0.08em; }
+.book__here { text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.book__list { list-style: none; margin: 0; padding: 0; display: grid; max-height: 15rem; overflow-y: auto; }
+.book__move { appearance: none; display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) auto; gap: var(--space-xs); align-items: baseline; width: 100%; padding: var(--space-3xs) var(--space-2xs); border: 0; border-bottom: 1px solid var(--color-paper-2); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; min-height: 36px; }
+.book__move:hover { background: var(--color-paper-2); }
+.book__move:focus-visible { outline: 3px solid var(--color-focus); outline-offset: -3px; }
+.book__san { font-weight: 700; }
+.book__name { font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.book__note { line-height: 1.4; }
+/* On phones the review sidebar dissolves into the frame's grid: the book goes after the controls. */
+.play__side > .book { order: 6; margin-inline: var(--space-sm); }
+@media (min-width: 40rem) { .play__side > .book { margin-inline: 0; } }
+.notice__later { background: transparent; color: var(--color-paper); border-color: var(--color-paper); }
+.notice__later:hover { background: color-mix(in srgb, var(--color-paper) 15%, transparent); }
+/* FEN is case-sensitive (white pieces are capitals): never show it in the mono style's capitals. */
+.editor__fen .input, .fen-form .input, .fen-form .input::placeholder { text-transform: none; letter-spacing: 0.02em; }
+/* Editor on phones: one inset for the whole panel (fieldsets reset their own padding), six pieces to a row. */
+.editor .play__side.setup > * { padding-inline: 0; }
+.editor__row[role="group"] { display: grid; grid-template-columns: repeat(6, minmax(0, 52px)); }
+.editor__row[role="group"] .editor__tool { width: 100%; height: auto; aspect-ratio: 1; }
+.editor .play__side.setup > .editor__status { padding-inline: var(--space-sm); }

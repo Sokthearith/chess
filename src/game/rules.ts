@@ -1,4 +1,4 @@
-import { Chess, type Move } from 'chess.js'
+import { Chess, validateFen, type Move } from 'chess.js'
 import type { MoveIntent, MoveRecord, Position, Square, GameResult, Color, PieceOn } from './types'
 
 /**
@@ -91,4 +91,33 @@ export function sanOf(fen: string, lan: string): string | null {
   } catch {
     return null
   }
+}
+
+/**
+ * Why a set-up position cannot be played, in plain words, or null when it can.
+ * Checks what a game needs: one king each, no pawns on the end ranks, at most
+ * 16 pieces and 8 pawns a side, and the side that just moved not left in check.
+ */
+export function positionProblem(fen: string): string | null {
+  const board = fen.split(' ')[0] ?? ''
+  const count = (ch: string) => [...board].filter((c) => c === ch).length
+  if (count('K') !== 1) return count('K') ? 'White has more than one king.' : 'White needs a king.'
+  if (count('k') !== 1) return count('k') ? 'Black has more than one king.' : 'Black needs a king.'
+  const ranks = board.split('/')
+  if (/[pP]/.test(ranks[0] ?? '') || /[pP]/.test(ranks[7] ?? '')) return 'Pawns cannot stand on the first or last rank.'
+  if (count('P') > 8 || count('p') > 8) return 'A side can have at most eight pawns.'
+  const white = [...board].filter((c) => /[PNBRQK]/.test(c)).length
+  const black = [...board].filter((c) => /[pnbrqk]/.test(c)).length
+  if (white > 16 || black > 16) return 'A side can have at most sixteen pieces.'
+  const v = validateFen(fen)
+  if (!v.ok) return `That FEN is not valid: ${v.error ?? 'unknown problem'}`
+  // The side that is NOT to move must not be in check: it would have just moved into it.
+  const parts = fen.split(' ')
+  const flipped = [parts[0], parts[1] === 'w' ? 'b' : 'w', parts[2], '-', parts[4] ?? '0', parts[5] ?? '1'].join(' ')
+  try {
+    if (new Chess(flipped).inCheck()) return `${parts[1] === 'w' ? 'Black' : 'White'} is in check but it is not their move, so this position cannot happen.`
+  } catch {
+    return 'That position is not valid.'
+  }
+  return null
 }

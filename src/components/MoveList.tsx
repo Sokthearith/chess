@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { moveRows } from '../game/fen'
 import type { MoveRecord } from '../game/types'
 
 interface Props {
@@ -6,9 +7,11 @@ interface Props {
   /** null = live; else the ply index being viewed. */
   viewPly: number | null
   onView: (ply: number | null) => void
+  /** A set-up start position: numbering then follows its move number and side to move. */
+  startFen?: string
 }
 
-export function MoveList({ history, viewPly, onView }: Props) {
+export function MoveList({ history, viewPly, onView, startFen }: Props) {
   const ref = useRef<HTMLOListElement>(null)
   const currentPly = viewPly ?? history.length
 
@@ -17,10 +20,13 @@ export function MoveList({ history, viewPly, onView }: Props) {
     el?.scrollIntoView({ block: 'nearest' })
   }, [currentPly, history.length])
 
-  const rows: { n: number; w?: MoveRecord; b?: MoveRecord; wPly: number }[] = []
-  for (let i = 0; i < history.length; i += 2) {
-    rows.push({ n: i / 2 + 1, w: history[i], b: history[i + 1], wPly: i + 1 })
-  }
+  // wPly is the ply index of the row's White move (one before Black's, even when White's cell is empty).
+  const rows = moveRows(history.length, startFen).map((r) => ({
+    n: r.n,
+    w: r.w ? history[r.w - 1] : undefined,
+    b: r.b ? history[r.b - 1] : undefined,
+    wPly: r.w ?? (r.b ?? 1) - 1,
+  }))
 
   if (!rows.length) {
     return (
@@ -45,7 +51,9 @@ export function MoveList({ history, viewPly, onView }: Props) {
               {r.w.san}
             </button>
           ) : (
-            <span />
+            <span className="moves__ply moves__ply--gap" aria-hidden="true">
+              …
+            </span>
           )}
           {r.b ? (
             <button

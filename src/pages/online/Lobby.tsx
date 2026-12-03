@@ -4,6 +4,7 @@ import { Footer } from '../../components/Footer'
 import { Nav } from '../../components/Nav'
 import { clearError, onMessage, send, subscribeLobby, useOnline } from '../../online/connection'
 import { ONLINE_TIME_CONTROLS, timeControl, type ColorChoice } from '../../online/protocol'
+import { useOffline } from '../../pwa'
 import { FollowingPanel } from './FollowingPanel'
 import { playerLabel } from './OnlineGame'
 
@@ -51,6 +52,7 @@ function useSearchClock(key: string | null): number | null {
 
 export function Lobby() {
   const online = useOnline()
+  const offline = useOffline()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const [prefs, setPrefsState] = useState<Prefs>(readPrefs)
@@ -114,7 +116,7 @@ export function Lobby() {
             Pick a clock and we find you an opponent, or send a friend a link. {lobby ? `${lobby.online} online, ${lobby.playing} playing now.` : ''}
           </p>
           <p className="mono mono--sm online__who">
-            {online.status === 'open' || online.status === 'connecting' ? null : <span className="online__warn">Server — reconnecting. </span>}
+            {offline || online.status === 'open' || online.status === 'connecting' ? null : <span className="online__warn">Server — reconnecting. </span>}
             {user ? (
               guest ? (
                 <>
@@ -130,6 +132,11 @@ export function Lobby() {
               'Connecting…'
             )}
           </p>
+          {offline ? (
+            <p className="online__banner" role="status">
+              You are offline. Online play comes back when the connection does; the <Link to="/play">computer</Link>, <Link to="/learn/puzzles">puzzles</Link> and <Link to="/learn">lessons</Link> work without one.
+            </p>
+          ) : null}
           {playingNow ? (
             <p className="online__banner">
               You have a game in progress. <Link to={`/game/${playingNow}`}>Return to it</Link>

@@ -36,6 +36,8 @@ export interface BoardProps {
   onCancelPremove?: () => void
   /** A tap or drop on a square the selected piece cannot reach. The piece shudders. */
   onIllegal?: (square: Square) => void
+  /** Editor mode: every tap (or Enter) on a square goes here, and pieces are not picked up or moved. */
+  onSquareTap?: (square: Square) => void
 }
 
 export interface BoardArrow {
@@ -167,6 +169,7 @@ export function Board({
   premove = null,
   onCancelPremove,
   onIllegal,
+  onSquareTap,
 }: BoardProps) {
   const side = mover ?? position.turn
   const gridRef = useRef<HTMLDivElement>(null)
@@ -270,6 +273,10 @@ export function Board({
   }
 
   const act = (square: Square) => {
+    if (onSquareTap) {
+      onSquareTap(square)
+      return
+    }
     if (!interactive) return
     const piece = pieceAt(square)
     if (selected) {
@@ -308,6 +315,11 @@ export function Board({
       return
     }
     if (e.button !== 0) return
+    if (onSquareTap) {
+      setCursor(square)
+      onSquareTap(square)
+      return
+    }
     // Touch, after a long press: this tap ends the drawing.
     if (penFrom) {
       setDrawn((d) => toggleDrawing(d, penFrom, square, 'main'))

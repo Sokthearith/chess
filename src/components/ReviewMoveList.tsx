@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { JUDGEMENT_WORD, type MoveReview } from '../analysis/review'
 import { GradeIcon } from '../board/GradeIcon'
+import { moveRows } from '../game/fen'
 
 interface Props {
   sans: string[]
@@ -11,16 +12,17 @@ interface Props {
   /** The ply on the main line being shown, or null while a variation is open. */
   current: number | null
   onSeek: (ply: number) => void
+  /** A set-up start position, for numbering. */
+  startFen?: string
 }
 
-export function ReviewMoveList({ sans, reviews, grading, current, onSeek }: Props) {
+export function ReviewMoveList({ sans, reviews, grading, current, onSeek, startFen }: Props) {
   const ref = useRef<HTMLOListElement>(null)
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
   }, [current])
 
-  const rows: { n: number; w: number; b?: number }[] = []
-  for (let i = 0; i < sans.length; i += 2) rows.push({ n: i / 2 + 1, w: i + 1, b: i + 1 < sans.length ? i + 2 : undefined })
+  const rows = moveRows(sans.length, startFen)
 
   const ply = (p: number) => {
     const r = reviews[p - 1]
@@ -38,7 +40,7 @@ export function ReviewMoveList({ sans, reviews, grading, current, onSeek }: Prop
       {rows.map((r) => (
         <li key={r.n} className="moves__row">
           <span className="moves__num">{r.n}.</span>
-          {ply(r.w)}
+          {r.w ? ply(r.w) : <span className="moves__ply moves__ply--gap" aria-hidden="true">…</span>}
           {r.b ? ply(r.b) : <span />}
         </li>
       ))}

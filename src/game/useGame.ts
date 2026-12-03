@@ -63,7 +63,8 @@ function reducer(state: GameState, action: Action): GameState {
       return { ...state, fen, history, selected: null, pendingPromotion: null, viewPly: null, result: null }
     }
     case 'reset':
-      return { ...initial, orientation: state.orientation }
+      // Back to this game's own start, which may be a set-up position.
+      return { ...initial, startFen: state.startFen, fen: state.startFen, orientation: state.orientation }
     case 'view':
       return { ...state, viewPly: action.ply, selected: null, pendingPromotion: null }
     case 'flip':

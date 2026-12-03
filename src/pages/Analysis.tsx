@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { parsePgn } from '../analysis/pgn'
 import { useChessComGame } from '../chesscom/useArchive'
 import { Footer } from '../components/Footer'
@@ -10,6 +10,7 @@ import { SavedList } from '../components/SavedList'
 import { useSavedGames } from '../library/saved'
 import { forgetRecent, loadPgn, storePgn, useRecentGames } from '../analysis/library'
 import { ReviewPage } from './Review'
+import { START_FEN, positionProblem } from '../game/rules'
 
 export { PGN_PREFIX, hashKey } from '../analysis/library'
 
@@ -171,6 +172,56 @@ function RecentInner({ recent }: { recent: ReturnType<typeof useRecentGames> }) 
 }
 
 /** The analysis index at /analysis: paste or open a PGN, reopen a recent review, or pick a famous game. */
+/** Explore a position from its FEN, or open the opening explorer or the board editor. */
+function FenForm() {
+  const navigate = useNavigate()
+  const [fen, setFen] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    const f = fen.trim()
+    const problem = positionProblem(f)
+    if (problem) {
+      setError(problem)
+      return
+    }
+    navigate(`/analysis/fen?fen=${encodeURIComponent(f)}`)
+  }
+  return (
+    <form className="connect fen-form" onSubmit={submit} noValidate>
+      <label htmlFor="fen" className="mono">
+        A position — FEN
+      </label>
+      <div className="fen-form__row">
+        <input
+          id="fen"
+          className="input mono"
+          value={fen}
+          onChange={(e) => {
+            setFen(e.target.value)
+            setError(null)
+          }}
+          spellCheck={false}
+          autoComplete="off"
+          placeholder="r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"
+          aria-invalid={!!error || undefined}
+          aria-describedby="fen-help"
+        />
+        <button type="submit" className="btn" disabled={!fen.trim()}>
+          Explore
+        </button>
+      </div>
+      <p id="fen-help" className={`connect__help mono mono--sm${error ? ' connect__help--error' : ' mono--mute'}`} aria-live="polite">
+        {error ?? (
+          <>
+            Or start from the <Link to="/analysis/fen">opening explorer</Link>, or set pieces up by hand in the <Link to="/editor">board editor</Link>.
+          </>
+        )}
+      </p>
+    </form>
+  )
+}
+
 function PasteForm() {
   const navigate = useNavigate()
   const [pgn, setPgn] = useState('')
@@ -266,6 +317,7 @@ function PasteForm() {
           </form>
           <RecentList />
         </div>
+        <FenForm />
         <FamousLibrary onPick={(g) => go(famousPgn(g), `${g.title}: ${g.white} v ${g.black}`, `Famous game, ${g.year}`)} />
       </main>
       <Footer />
@@ -317,6 +369,17 @@ function PgnReview() {
   return <ReviewPage gameKey={`pgn:${key}`} parsed={parsed} title={title} orientation={orientation} />
 }
 
+/** `/analysis/fen?fen=…`: a position with no game, to explore with the engine and the opening book. */
+function FenExplore() {
+  const [params] = useSearchParams()
+  const raw = params.get('fen')?.trim() || START_FEN
+  const problem = positionProblem(raw)
+  const parsed = useMemo(() => ({ headers: {}, startFen: raw, moves: [], fens: [raw] }), [raw])
+  if (problem) return <Loading text={`That position cannot be explored. ${problem}`} back />
+  const turn: Color = raw.split(' ')[1] === 'b' ? 'b' : 'w'
+  return <ReviewPage key={raw} gameKey="" parsed={parsed} title={raw === START_FEN ? 'Opening explorer' : 'Set-up position'} orientation={turn} />
+}
+
 function Loading({ text, back = false }: { text: string; back?: boolean }) {
   return (
     <>
@@ -340,6 +403,7 @@ function Loading({ text, back = false }: { text: string; back?: boolean }) {
 
 export function Analysis() {
   const params = useParams()
+  if (params.mode === 'fen') return <FenExplore />
   if ('key' in params) return <PgnReview />
   if ('id' in params) return <ChessComReview />
   return <PasteForm />

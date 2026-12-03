@@ -21,10 +21,12 @@ import { moveSound, play, type SoundKind } from '../sound/sounds'
 import { DrawHint } from '../components/DrawHint'
 import { SaveToggle } from '../components/SaveToggle'
 import { pgnFromParsed } from '../analysis/pgn'
-import { useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { ShortcutSheet } from '../components/ShortcutSheet'
 import { awardReview } from '../learn/play'
 import { ReviewRetry, retryPlies } from './ReviewRetry'
+import { BookPanel } from '../components/BookPanel'
+import { plyOffset } from '../game/fen'
 
 /** The moves worth jumping to: your slips, and your best ideas. */
 const KEY_MOMENTS: Judgement[] = ['blunder', 'miss', 'mistake', 'inaccuracy', 'brilliant', 'great']
@@ -158,7 +160,11 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
     }
   }, [gameKey, parsed, title, pathname])
   const { fens, moves } = parsed
-  const review = useReview(gameKey, fens, moves)
+  // No moves: a position to explore (from the board editor or the opening explorer), not a game to grade.
+  const explore = moves.length === 0
+  // Move numbers for a game that starts from a set-up position (Black first, or at move 30).
+  const off = plyOffset(parsed.startFen)
+  const review = useReview(explore ? '' : gameKey, fens, moves)
   const graded = review.graded
   const total = fens.length
   const [ply, setPly] = useState(0)
@@ -384,8 +390,8 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
   }, [graded])
 
   const verdictText = (() => {
-    if (!gradedMove) return { head: 'Start position', sub: `Evaluation — ${formatEvaluation(evaluation)}` }
-    const label = moveLabel(curPly, gradedMove.san)
+    if (!gradedMove) return { head: explore ? (resultOf(fen) ? 'Game over' : `${position.turn === 'w' ? 'White' : 'Black'} to move`) : 'Start position', sub: `Evaluation — ${formatEvaluation(evaluation)}` }
+    const label = moveLabel(curPly + off, gradedMove.san)
     if (!grade) return { head: label, sub: variation && at > 0 ? 'Stockfish is grading your move…' : review.status === 'running' ? 'Grading…' : formatEvaluation(evaluation) }
     let sub = ''
     if (grade.judgement === 'book' && grade.opening) sub = grade.opening.replace(/^[A-E]\d\d /, '')
@@ -431,10 +437,20 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
       <main id="main" className="container play play--review">
         <h1 className="visually-hidden">{title}</h1>
         <div className="play__frame">
-          <Corner pos="tl" label="Game" value={`${white} v ${black}`} cross />
-          <Corner pos="tr" label="Date" value={h.Date ?? h.UTCDate ?? 'unknown'} cross />
-          <Corner pos="bl" label={opening && review.status === 'done' ? 'Opening' : 'Review'} value={opening && review.status === 'done' ? opening : progress} />
-          <Corner pos="br" label="Engine" value={variation ? `${review.engineName}, live` : review.engineName} mute />
+          {explore ? (
+            <>
+              <Corner pos="tl" label="Explore" value={title} cross />
+              <Corner pos="tr" label="To move" value={parsed.startFen.split(' ')[1] === 'b' ? 'Black' : 'White'} cross />
+              <Corner pos="bl" label="Mode" value="free — move any piece" />
+            </>
+          ) : (
+            <>
+              <Corner pos="tl" label="Game" value={`${white} v ${black}`} cross />
+              <Corner pos="tr" label="Date" value={h.Date ?? h.UTCDate ?? 'unknown'} cross />
+              <Corner pos="bl" label={opening && review.status === 'done' ? 'Opening' : 'Review'} value={opening && review.status === 'done' ? opening : progress} />
+            </>
+          )}
+          <Corner pos="br" label="Engine" value={explore ? 'Stockfish, live' : variation ? `${review.engineName}, live` : review.engineName} mute />
 
           <div className="play__main">
             <div className="board-stage">
@@ -467,8 +483,8 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
           </div>
 
           <aside className="play__side play__side--review" aria-label="Review">
-            {side(orientation === 'w' ? 'b' : 'w', 'top')}
-            <EvalGraph evals={review.evals} moves={graded} total={total} current={variation ? variation.base : ply} sans={sans} onSeek={seek} />
+            {explore ? null : side(orientation === 'w' ? 'b' : 'w', 'top')}
+            {explore ? null : <EvalGraph evals={review.evals} moves={graded} total={total} current={variation ? variation.base : ply} sans={sans} onSeek={seek} />}
             <div className={`verdict${grade ? ` verdict--${grade.judgement}` : ''}`}>
               {grade ? <GradeIcon key={`${fen}${grade.judgement}`} kind={grade.judgement} className="verdict__icon" /> : <span className="verdict__icon verdict__icon--empty" aria-hidden="true" />}
               <p className="verdict__text" role="status" aria-live="polite">
@@ -476,13 +492,14 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
                 <span className="verdict__sub mono mono--sm mono--mute">{verdictText.sub}</span>
               </p>
             </div>
-            <EngineLines fen={fen} ply={curPly} evaluation={evaluation} thinking={needLive && live.thinking} onPlay={playEngineMove} />
+            <EngineLines fen={fen} ply={curPly + off} evaluation={evaluation} thinking={needLive && live.thinking} onPlay={playEngineMove} />
+            <BookPanel fen={fen} onPlay={playEngineMove} />
             {variation ? (
               <div className="variation" aria-label="Your variation">
                 <div className="variation__head">
-                  <span className="mono mono--sm">Variation — from {variation.base ? moveLabel(variation.base, sans[variation.base - 1]) : 'the start'}</span>
+                  <span className="mono mono--sm">Variation — from {variation.base ? moveLabel(variation.base + off, sans[variation.base - 1]) : 'the start'}</span>
                   <button type="button" className="btn btn--quiet btn--sm" onClick={exitVariation}>
-                    Back to game
+                    {explore ? 'Back to the start' : 'Back to game'}
                   </button>
                 </div>
                 <ol className="variation__moves">
@@ -490,9 +507,9 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
                     const g = varGrades[k]
                     return (
                       <li key={`${k}${m.lan}`}>
-                        <button type="button" className={`moves__ply${g ? ` moves__ply--${g.judgement}` : ' moves__ply--pending'}`} aria-current={at === k + 1 ? 'true' : undefined} onClick={() => setAt(k + 1)} aria-label={`${moveLabel(m.ply, m.san)}${g ? `, ${JUDGEMENT_WORD[g.judgement]}` : ''}`}>
+                        <button type="button" className={`moves__ply${g ? ` moves__ply--${g.judgement}` : ' moves__ply--pending'}`} aria-current={at === k + 1 ? 'true' : undefined} onClick={() => setAt(k + 1)} aria-label={`${moveLabel(m.ply + off, m.san)}${g ? `, ${JUDGEMENT_WORD[g.judgement]}` : ''}`}>
                           {g ? <GradeIcon kind={g.judgement} /> : null}
-                          {(m.ply % 2 === 1 || k === 0) ? <span className="moves__num">{moveLabel(m.ply, '').trim()}</span> : null}
+                          {((m.ply + off) % 2 === 1 || k === 0) ? <span className="moves__num">{moveLabel(m.ply + off, '').trim()}</span> : null}
                           {m.san}
                         </button>
                       </li>
@@ -501,8 +518,8 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
                 </ol>
               </div>
             ) : null}
-            <ReviewMoveList sans={sans} reviews={graded} grading={review.status === 'running'} current={variation ? null : ply} onSeek={seek} />
-            {side(orientation, 'bottom')}
+            {explore ? null : <ReviewMoveList sans={sans} reviews={graded} grading={review.status === 'running'} current={variation ? null : ply} onSeek={seek} startFen={parsed.startFen} />}
+            {explore ? null : side(orientation, 'bottom')}
             <div className="play__controls">
               <button type="button" className="btn btn--quiet btn--sm" onClick={() => seek(0)} disabled={!variation && ply === 0} aria-label="Start">
                 |&lt;
@@ -516,12 +533,16 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
               <button type="button" className="btn btn--quiet btn--sm" onClick={() => seek(total - 1)} disabled={!variation && ply >= total - 1} aria-label="End">
                 &gt;|
               </button>
-              <button type="button" className="btn btn--quiet btn--sm" onClick={() => prevKey !== undefined && seek(prevKey)} disabled={prevKey === undefined} title="Shift + ←">
-                Prev key move
-              </button>
-              <button type="button" className="btn btn--quiet btn--sm" onClick={() => nextKey !== undefined && seek(nextKey)} disabled={nextKey === undefined} title="Shift + →">
-                Next key move
-              </button>
+              {explore ? null : (
+                <>
+                  <button type="button" className="btn btn--quiet btn--sm" onClick={() => prevKey !== undefined && seek(prevKey)} disabled={prevKey === undefined} title="Shift + ←">
+                    Prev key move
+                  </button>
+                  <button type="button" className="btn btn--quiet btn--sm" onClick={() => nextKey !== undefined && seek(nextKey)} disabled={nextKey === undefined} title="Shift + →">
+                    Next key move
+                  </button>
+                </>
+              )}
               {mistakes ? (
                 <button type="button" className="btn btn--sm" onClick={() => setRetrying(true)}>
                   Retry your mistakes ({mistakes})
@@ -533,7 +554,13 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
               <button type="button" className="btn btn--quiet btn--sm" onClick={toggleBest} aria-pressed={showBest}>
                 Best move — {showBest ? 'on' : 'off'}
               </button>
-              <SaveToggle game={saveInfo} />
+              {explore ? (
+                <Link className="btn btn--quiet btn--sm" to={`/editor?fen=${encodeURIComponent(fen)}`}>
+                  Edit position
+                </Link>
+              ) : (
+                <SaveToggle game={saveInfo} />
+              )}
               <ShortcutSheet keys={REVIEW_KEYS} />
               {external ? (
                 <a className="btn btn--quiet btn--sm" href={external.href} target="_blank" rel="noreferrer">
@@ -544,7 +571,7 @@ export function ReviewPage({ gameKey, parsed, title, orientation: initial, exter
             <DrawHint />
           </aside>
         </div>
-        <GradeSummary graded={graded} white={white} black={black} running={review.status === 'running'} />
+        {explore ? null : <GradeSummary graded={graded} white={white} black={black} running={review.status === 'running'} />}
       </main>
       <Footer />
     </>

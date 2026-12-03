@@ -18,7 +18,8 @@
     "start": "node server/index.ts",
     "check:online": "node scripts/check-online.ts",
     "check:premove": "node scripts/check-premove.ts",
-    "check:rewards": "node scripts/check-rewards.ts"
+    "check:rewards": "node scripts/check-rewards.ts",
+    "check:fen": "node scripts/check-fen.ts"
   },
   "dependencies": {
     "chess.js": "^1.4.0",

@@ -24,6 +24,8 @@ import { Profile } from './pages/online/Profile'
 import { Account } from './pages/online/Account'
 import { Mod } from './pages/online/Mod'
 import { Leaderboard } from './pages/online/Leaderboard'
+import { Editor } from './pages/Editor'
+import { UpdatePrompt } from './components/UpdatePrompt'
 import { OnlineEvents } from './online/OnlineEvents'
 
 function TitleAndScroll() {
@@ -44,6 +46,8 @@ function TitleAndScroll() {
                 ? 'Moderation'
               : pathname === '/leaderboard'
                 ? 'Leaderboard'
+              : pathname === '/editor'
+                ? 'Board editor'
               : pathname.startsWith('/u/')
                 ? decodeURIComponent(pathname.slice(3))
                 : pathname.startsWith('/games')
@@ -91,6 +95,7 @@ export default function App() {
     <BrowserRouter>
       <TitleAndScroll />
       <Toasts />
+      <UpdatePrompt />
       <OnlineEvents />
       <Routes>
         <Route path="/" element={<Landing />} />
@@ -106,6 +111,8 @@ export default function App() {
         <Route path="/games/:username" element={<Games />} />
         <Route path="/analysis" element={<Analysis />} />
         <Route path="/analysis/pgn/:key" element={<Analysis />} />
+        <Route path="/analysis/:mode" element={<Analysis />} />
+        <Route path="/editor" element={<Editor />} />
         <Route path="/analysis/chesscom/:username/:year/:month/:id" element={<Analysis />} />
         <Route path="/learn" element={<LearnHub />} />
         <Route path="/learn/roadmap" element={<Roadmap />} />

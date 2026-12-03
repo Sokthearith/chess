@@ -1,6 +1,6 @@
 # Oukplay roadmap: what to add next, and how to store it
 
-**Status (2026-12-03):** Phases 0–2 are done: migrations, per-move clocks, rating history, saved chat, nightly backups, premoves, lag compensation, ping, `%clk` in PGNs, recovery codes, password changes and the account page. On 2026-12-03 the user picked eight more features, built in the order below (safety first): Phases 3–7. Phases 3 and 4 are done (DESIGN.md §20–21); Phase 5 is next, and each phase is agreed before it is built.
+**Status (2026-12-03):** Phases 0–2 are done: migrations, per-move clocks, rating history, saved chat, nightly backups, premoves, lag compensation, ping, `%clk` in PGNs, recovery codes, password changes and the account page. On 2026-12-03 the user picked eight more features, built in the order below (safety first): Phases 3–7. Phases 3, 4 and 5 are done (DESIGN.md §20–22); Phase 6 is next, and each phase is agreed before it is built.
 
 ## Context
 Online play works: pairing, friend links, lobby, watching, chat, accounts, Glicko ratings. It runs as one Node server with one SQLite file (`server/db.ts`). Before real players arrive, these are missing:
@@ -167,7 +167,7 @@ The plan has 6 phases, in order. Phase 0 and Phase 1 are the first job; later ph
 - **Follows**: `follows(follower_id, followee_id, at)`; Follow button on profiles; a "Following" panel in the lobby (online / playing, Watch, Challenge).
 - **Direct challenge**: `challenge` gets an optional `to`; the target gets `challenge.incoming` (an Accept/Decline toast anywhere on the site); `challenge.decline` tells the sender. Accounts only, one open direct challenge per sender, never between blocked players.
 
-## Phase 5: Board editor, play from FEN, opening explorer, installable app
+## Phase 5: Board editor, play from FEN, opening explorer, installable app ✅ done (2026-12-03)
 
 - **Board editor** `/editor`: piece palette, side to move, castling, en passant, FEN in and out; then play it vs the computer or a friend (`/play?fen=`) or analyse it (`/analysis/fen`).
 - **Play from FEN**: fix `useGame`'s reset dropping the start FEN; PGN export with `SetUp`/`FEN` headers.

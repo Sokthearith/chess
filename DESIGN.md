@@ -469,6 +469,8 @@ The user asked for lessons that are easier to learn from, backed by research. So
 
 **XP** (replaces the lesson line in §13): a step pays 3 for ★★★ and 1 for ★★ or ★, once per step ever (improving from ★ to ★★★ pays the difference). A lesson pays 25 the first time every step has a star. A review card pays 2. The old "5 for replaying a lesson" is gone, because the review queue now does that job.
 
+**The eighteen lessons** (five added later on 2026-12-03, the same day): pawns, line pieces, knight and king, special moves, check and mate, piece values, opening principles, blunder check, **forks**, pins and skewers, **mate in two**, mating patterns, discovered attacks, **remove the defender**, **trapped pieces**, opposition, **passed pawns**, classic sacrifices. Each new lesson sits on the roadmap just before the puzzle set with the same theme (`fork`, `mateIn2`, `deflection`, `trappedPiece`) or after opposition (passed pawns). Some Solo steps are the easiest lichess puzzles of the theme. The lesson's drill window starts above their ratings, so the drill never repeats them.
+
 ## 19. Easier and more fun (added 2026-12-03)
 
 The user asked for the site to be "more easy and fun to use". An audit found two kinds of problem.
@@ -599,3 +601,21 @@ ROADMAP.md Phase 4. Same online language: ink rules and frames, mono `LABEL — 
 - **Direct challenge:** a **Challenge** button (solid, the first in the row) on the profiles of signed-in players who are online and not playing; otherwise a mono line says you can challenge them when they're online. It opens a dialog (the report dialog's frame): time, rated or casual, your side. It shares the lobby's "Play a friend" choices, so the last settings stick. The sender waits on the challenge page ("Challenge sent to dan — waiting for dan to answer", three minutes, withdrawn if they leave the site); a decline turns it into "dan declined". Anyone else opening the link sees "This challenge is for dan".
 - **Incoming challenge card:** ink card, paper border and ink outline, **bottom left** (the Learn toasts own bottom right), on every page: "eve (1460) challenges you", a mono line with the clock and your side, a paper Accept and an outlined Decline. The "start" sound plays once when it arrives. Accepting goes straight to the game.
 - **Signed-in players now stay connected on every page** (guests still connect only on the online pages), so followers see them online and challenges reach them while they read a lesson.
+
+## 22. Board editor, set-up positions, opening explorer, installable app (added 2026-12-03)
+
+ROADMAP.md Phase 5. No new colours: everything is ink, paper and paper-2, and the "position cannot happen" state is bold and underlined, not red.
+
+- **Board editor** (`/editor`): the play frame, with the board on the left and a setup-style panel on the right ("Set up a position").
+  - Palette: two rows of six piece buttons (52px squares; on phones they shrink to fit six across), drawn in the active theme's piece set, so letter themes show letters. The chosen piece gets a heavy inset ink frame on paper-2, which keeps both colours readable.
+  - Then a row of quiet buttons: Eraser (solid ink when on), Start position, Clear, Flip, Swap colours.
+  - Tapping a square puts down the chosen piece. Tapping the same kind of piece again lifts it, and a new king replaces the old one. `Board` has an `onSquareTap` prop for this: pieces never pick up.
+  - To move (segmented), castling checkboxes (greyed and disabled when that king or rook is not at home), en passant as a select that only appears when a square fits, and a FEN box shown in true case (never in the mono labels' capitals) with Copy.
+  - A status strip with an ink left rule: "Ready — Black to move", or the plain-words reason the position cannot be played (`positionProblem` in rules.ts).
+  - **Play from here** (solid) and **Explore with Stockfish** (quiet). The URL always holds the FEN, so a reload or a shared link brings the position back.
+- **Playing from a set-up position:** `/play?fen=` shows the set-up position in the preview, with a dashed note: "From a set-up position — Black to move. No XP for these games. Edit it or use the normal start". These games pay no XP, so nobody can farm a won position. Move numbers, the move list (an empty "…" cell when Black starts), the corner and the PGN (`[SetUp]`/`[FEN]`, "30... Kd7") all follow the FEN. Rematch keeps the position, and Reset goes back to it, not to the usual start.
+- **Explore a position** (`/analysis/fen?fen=`; with no FEN, the start, titled "Opening explorer"): the review page in explore mode. There is no grading, accuracy, graph or move list. The corners read Explore, To move and "free — move any piece", and Edit position goes back to the editor. The Analysis page has a FEN box under the PGN form, with links to the explorer and the editor.
+- **Book panel** (every review page, under the engine lines; after the controls on phones): a small mono "BOOK" heading with the current opening's ECO and name on the right, or "Out of book". Below it, a ruled list of book moves: bold SAN, the opening name, and a muted "11 lines". Eight are shown; "All 18 book moves" shows the rest, and a tap plays the move as a variation. Moves are ranked by how many named replies follow, and the panel says plainly that this is not popularity, because the site has no games database.
+- **Installable app:** `manifest.webmanifest`, with the crosshair mark as icons (ink on cream; the maskable one has the mark at 72%), and shortcuts to Play, Online, Puzzles and Analyse. `public/sw.js` precaches what the build lists: every chunk (the lazy puzzle and opening-book chunks included), the engine and the icons. So the computer, puzzles, lessons and analysis work offline.
+  - A new version shows an ink bar above the nav: "New version — Oukplay has been updated. Reload to use it…", with Reload (paper) and Later (outlined).
+  - Offline, the lobby says so in its banner and points to the computer, puzzles and lessons.

@@ -11,7 +11,8 @@ import { MoveList } from '../components/MoveList'
 import { Nav } from '../components/Nav'
 import { formatEvaluation } from '../engine'
 import { useEngine } from '../engine/useEngine'
-import { START_FEN, positionFromFen } from '../game/rules'
+import { START_FEN, positionFromFen, positionProblem, resultOf } from '../game/rules'
+import { moveNumberOf, pgnMovetext, setupHeaders } from '../game/fen'
 import type { Color } from '../game/types'
 import { useClock } from '../game/useClock'
 import { LEVELS, levelOf, useComputer } from '../game/useComputer'
@@ -56,10 +57,11 @@ function Segmented<T extends string | number>({ label, value, options, onChange 
   )
 }
 
-function Setup({ config, onChange, onStart, returning }: { config: PlayConfig; onChange: (c: PlayConfig) => void; onStart: () => void; returning: boolean }) {
+function Setup({ config, onChange, onStart, returning, startFen, onClearFen }: { config: PlayConfig; onChange: (c: PlayConfig) => void; onStart: () => void; returning: boolean; startFen: string; onClearFen: () => void }) {
   const set = <K extends keyof PlayConfig>(k: K, v: PlayConfig[K]) => onChange({ ...config, [k]: v })
   const level = levelOf(config.level)
-  const preview = useMemo(() => positionFromFen(START_FEN), [])
+  const custom = startFen !== START_FEN
+  const preview = useMemo(() => positionFromFen(startFen), [startFen])
   const tc = TIME_CONTROLS.find((t) => t.id === config.time) ?? TIME_CONTROLS[0]
   return (
     <>
@@ -82,7 +84,7 @@ function Setup({ config, onChange, onStart, returning }: { config: PlayConfig; o
                 onMove={() => false}
                 onPromote={() => {}}
                 onCancelPromotion={() => {}}
-                label="Starting position"
+                label={custom ? 'The set-up position' : 'Starting position'}
               />
             </div>
           </div>
@@ -95,13 +97,22 @@ function Setup({ config, onChange, onStart, returning }: { config: PlayConfig; o
             }}
           >
             <h2 className="setup__title">New game</h2>
+            {custom ? (
+              <p className="setup__fen mono mono--sm">
+                From a set-up position — {preview.turn === 'w' ? 'White' : 'Black'} to move. No XP for these games.{' '}
+                <Link to={`/editor?fen=${encodeURIComponent(startFen)}`}>Edit it</Link> or{' '}
+                <button type="button" className="link-button" onClick={onClearFen}>
+                  use the normal start
+                </button>
+              </p>
+            ) : null}
             {returning ? (
               <button type="button" className="btn setup__again" onClick={onStart}>
                 Play again — {config.opponent === 'computer' ? `level ${level.level}` : 'a friend'} · {tc.id === 'none' ? 'no clock' : tc.label}
               </button>
             ) : null}
             <p className="setup__note setup__online">
-              Want a human opponent? <Link to="/online">Play online</Link> against anyone, or send a friend a link.
+              Want a human opponent? <Link to="/online">Play online</Link> against anyone, or send a friend a link. Or start from any position: <Link to="/editor">set one up</Link>.
             </p>
             <Segmented
               label="Opponent"
@@ -176,7 +187,7 @@ function statusLine(game: ReturnType<typeof useGame>, thinking: boolean): string
     if (r.winner) return `${NAMES[r.winner]} wins by ${r.reason}`
     return `Draw by ${r.reason}`
   }
-  if (!isLive) return `Viewing move ${Math.ceil((state.viewPly ?? 0) / 2)} — press Back to live to play on`
+  if (!isLive) return `Viewing ${state.viewPly ? `move ${moveNumberOf(state.viewPly, state.startFen).n}` : 'the start'} — press Back to live to play on`
   if (thinking) return 'Stockfish is thinking…'
   const side = NAMES[position.turn]
   if (position.checkSquare) return `${side} to move, in check`
@@ -201,6 +212,8 @@ interface GameProps {
   /** Play again; against the computer `levelStep` makes it one level easier (−1) or harder (+1). */
   onRematch: (levelStep?: number) => void
   onSetup: () => void
+  /** The position the game starts from: the normal start, or one set up in the editor. */
+  startFen: string
 }
 
 /** The result's cause in plain words, for the card. */
@@ -227,9 +240,10 @@ function reasonWords(reason: string, vsComputer: boolean, youLost: boolean, lose
   }
 }
 
-function Game({ config, you, onRematch, onSetup }: GameProps) {
+function Game({ config, you, onRematch, onSetup, startFen }: GameProps) {
   const navigate = useNavigate()
-  const game = useGame(START_FEN, you)
+  const game = useGame(startFen, you)
+  const custom = startFen !== START_FEN
   const { state, position } = game
   const vsComputer = config.opponent === 'computer'
   const tc = TIME_CONTROLS.find((t) => t.id === config.time) ?? TIME_CONTROLS[0]
@@ -313,6 +327,10 @@ function Game({ config, you, onRematch, onSetup }: GameProps) {
     } catch {
       /* storage refused: the game is still on the board */
     }
+    if (custom) {
+      setPay({ xp: 0, note: 'No XP — this game started from a set-up position' })
+      return
+    }
     if (paid.current) {
       setPay({ xp: 0, note: 'No more XP — this game was already scored' })
       return
@@ -390,10 +408,10 @@ function Game({ config, you, onRematch, onSetup }: GameProps) {
     const res = r ? (r.winner === 'w' ? '1-0' : r.winner === 'b' ? '0-1' : '1/2-1/2') : '*'
     const white = vsComputer ? (you === 'w' ? 'You' : `Stockfish level ${level.level}`) : 'White'
     const black = vsComputer ? (you === 'b' ? 'You' : `Stockfish level ${level.level}`) : 'Black'
-    const moves = state.history.map((m, i) => (i % 2 === 0 ? `${i / 2 + 1}. ${m.san}` : m.san)).join(' ')
+    const moves = pgnMovetext(state.history.map((m) => m.san), startFen)
     const d = new Date()
     const date = `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`
-    return `[Event "Oukplay game"]\n[Date "${date}"]\n[White "${white}"]\n[Black "${black}"]\n[Result "${res}"]\n\n${moves} ${res}`
+    return `[Event "Oukplay game"]\n[Date "${date}"]\n[White "${white}"]\n[Black "${black}"]\n[Result "${res}"]\n${setupHeaders(startFen)}\n${moves} ${res}`
   }
   const review = () => {
     const text = pgn()
@@ -409,7 +427,7 @@ function Game({ config, you, onRematch, onSetup }: GameProps) {
   const bottom: Color = state.orientation
   const running = state.result ? null : plies ? liveTurn : null
   const status = statusLine(game, thinking)
-  const moveNo = Math.floor(plies / 2) + 1
+  const moveNo = moveNumberOf(plies + 1, startFen).n
 
   const result = state.result
   const player = (c: Color, slot: 'top' | 'bottom') => (
@@ -542,7 +560,7 @@ function Game({ config, you, onRematch, onSetup }: GameProps) {
             <p className="status mono mono--sm mono--mute" role="status" aria-live="polite">
               {status}
             </p>
-            <MoveList history={state.history} viewPly={state.viewPly} onView={game.view} />
+            <MoveList history={state.history} viewPly={state.viewPly} onView={game.view} startFen={startFen} />
             {player(bottom, 'bottom')}
             <div className="play__controls">
               {!game.isLive ? (
@@ -611,6 +629,15 @@ export function Play() {
   const [phase, setPhase] = useState<'setup' | 'playing'>(now ? 'playing' : 'setup')
   const [round, setRound] = useState(0)
   const [you, setYou] = useState<Color>(() => sideFor(config))
+  // `/play?fen=…` (from the board editor) starts from that position, if it can be played.
+  const [startFen, setStartFen] = useState(() => {
+    const f = new URLSearchParams(location.search).get('fen')
+    return f && !positionProblem(f) && !resultOf(f) ? f : START_FEN
+  })
+  const clearFen = () => {
+    setStartFen(START_FEN)
+    navigate('/play', { replace: true })
+  }
 
   useEffect(() => {
     if (!now) return
@@ -638,6 +665,6 @@ export function Play() {
     play('start')
   }
 
-  if (phase === 'setup') return <Setup config={config} onChange={save} onStart={start} returning={returning} />
-  return <Game key={round} config={config} you={you} onRematch={rematch} onSetup={() => setPhase('setup')} />
+  if (phase === 'setup') return <Setup config={config} onChange={save} onStart={start} returning={returning} startFen={startFen} onClearFen={clearFen} />
+  return <Game key={round} config={config} you={you} onRematch={rematch} onSetup={() => setPhase('setup')} startFen={startFen} />
 }
